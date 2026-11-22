@@ -2,7 +2,7 @@
 // @forge/resolver is only available inside the Forge runtime, so this module — not the actions — imports it.
 // Tests must not import this file; they exercise the actions and store directly.
 
-import { Resolver } from '@forge/resolver';
+import Resolver from '@forge/resolver';
 import { createAtlassianClient } from './handlers/atlassian.js';
 import { createStore } from './handlers/store.js';
 import { createActions } from './handlers/actions.js';

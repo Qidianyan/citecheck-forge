@@ -1,6 +1,6 @@
 // Resolver for the CiteCheck admin page (confluence:globalSettings). Imports @forge/resolver, so tests
 // exercise src/adminResolverDefs.js instead.
-import { Resolver } from '@forge/resolver';
+import Resolver from '@forge/resolver';
 import { createAtlassianClient } from './handlers/atlassian.js';
 import { createOrgSourceStore } from './orgsources/store.js';
 import { createOrgSourceAdmin } from './orgsources/admin.js';
