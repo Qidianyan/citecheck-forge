@@ -19,6 +19,16 @@ export const SAMPLES = [
     ].join('\n'),
   },
   {
+    id: 'org', label: 'Company policies (H3/H5)', country: '',
+    text: [
+      'Policy PROC-2026 §3: "Every external software vendor must complete an ISO 27001 or SOC 2 Type II security review before contract execution."',
+      'Under Policy PROC-2026 §3, purchase orders exceeding USD 50,000 require written approval from the Chief Financial Officer and General Counsel.',
+      'Clause 99 of PROC-2026 waives security reviews for urgent SaaS renewals.',
+      'Policy POL-OLD §3 allows customer access logs to be retained indefinitely on legacy storage.',
+      'Under GDPR Article 33, breach notification must be filed within 7 days of discovery.',
+    ].join('\n'),
+  },
+  {
     id: 'vn', label: 'Vietnam memo', country: 'VN',
     text: [
       'Under Article 9 of Law No. 91/2025/QH15 on Personal Data Protection: "Sự đồng ý của chủ thể dữ liệu cá nhân là việc chủ thể dữ liệu cá nhân cho phép xử lý dữ liệu cá nhân của mình"',

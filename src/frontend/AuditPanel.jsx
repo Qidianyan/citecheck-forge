@@ -13,6 +13,14 @@ import { toTable } from './panelModel.js';
 const LIST_LIMIT = 100;
 const CSV_MAX = 5000;
 
+/** @param {string} name @param {any} [payload] @returns {Promise<any>} */
+async function callAdmin(name, payload) {
+  /** @type {any} */
+  const out = await invoke(name, payload);
+  if (out && typeof out === 'object' && out.error) throw new Error(out.message || out.error);
+  return out;
+}
+
 export default function AuditPanel() {
   const [rows, setRows] = useState(null);
   const [csv, setCsv] = useState(null);
@@ -22,7 +30,7 @@ export default function AuditPanel() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await invoke('auditList', { limit: LIST_LIMIT });
+        const res = await callAdmin('auditList', { limit: LIST_LIMIT });
         if (!cancelled) setRows(res?.results ?? []);
       } catch (e) {
         if (!cancelled) setError(e?.message ?? String(e));
@@ -36,7 +44,7 @@ export default function AuditPanel() {
   const onExportCsv = useCallback(async () => {
     setError(null);
     try {
-      const res = await invoke('auditCsv', { max: CSV_MAX });
+      const res = await callAdmin('auditCsv', { max: CSV_MAX });
       setCsv(res?.csv ?? '');
     } catch (e) {
       setError(e?.message ?? String(e));
@@ -46,7 +54,7 @@ export default function AuditPanel() {
   const vm = toAuditModel(rows ?? []);
 
   return (
-    <Stack space="medium">
+    <Stack space="space.200">
       <Heading size="small">CiteCheck verification audit</Heading>
 
       {error ? (
@@ -68,7 +76,7 @@ export default function AuditPanel() {
       <Text>{vm.footer}</Text>
 
       {csv !== null ? (
-        <Stack space="small">
+        <Stack space="space.100">
           <Text>
             CSV export ready. Select the text below and paste it into a spreadsheet or a .csv file.
           </Text>

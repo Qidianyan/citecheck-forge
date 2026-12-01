@@ -18,16 +18,62 @@ export function sanitiseKeyPart(part) {
   return KEY_RE.test(clean) && clean ? clean : 'unknown';
 }
 
-/** Drop per-row original_excerpt until the JSON form of the value fits under the size cap. */
+const MD_TRUNCATED_NOTE = '\n\n_(Markdown report truncated to stay under 200 KB KVS limit)_';
+
+function sliceUtf8(str, maxBytes, suffix = '') {
+  const raw = String(str ?? '');
+  if (Buffer.byteLength(raw, 'utf8') <= maxBytes) return raw;
+  const suffixBytes = Buffer.byteLength(suffix, 'utf8');
+  const budget = Math.max(0, maxBytes - suffixBytes);
+  const cps = Array.from(raw);
+  let lo = 0;
+  let hi = cps.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (Buffer.byteLength(cps.slice(0, mid).join(''), 'utf8') <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  return `${cps.slice(0, lo).join('')}${suffix}`;
+}
+
+/** Drop heavy fields / markdown / rows iteratively until the JSON form fits strictly under the 200 KB cap. */
 function trimToSize(value) {
-  let out = value;
-  for (let i = 0; i < 3 && byteLen(out) >= MAX_BYTES; i++) {
-    out = Array.isArray(out?.rows)
-      ? { ...out, rows: out.rows.map(({ original_excerpt, ...rest }) => rest) }
-      : out;
-    if (byteLen(out) >= MAX_BYTES && i === 1 && out?.rows) {
-      out = { ...out, rows: out.rows.map((r) => ({ n: r.n, citation: r.citation, verdict: r.verdict, flagged: r.flagged })) };
-    }
+  if (byteLen(value) < MAX_BYTES) return value;
+  let out = value && typeof value === 'object' ? { ...value } : value;
+  if (!out || typeof out !== 'object') return out;
+
+  if (Array.isArray(out.rows)) {
+    out = { ...out, rows: out.rows.map(({ original_excerpt, ...rest }) => rest) };
+  }
+  if (byteLen(out) < MAX_BYTES) return out;
+
+  if (typeof out.markdown === 'string' && Buffer.byteLength(out.markdown, 'utf8') > 4096) {
+    out = { ...out, markdown: sliceUtf8(out.markdown, 4096, MD_TRUNCATED_NOTE), truncated: true };
+  }
+  if (byteLen(out) < MAX_BYTES) return out;
+
+  if (Array.isArray(out.rows)) {
+    out = {
+      ...out,
+      rows: out.rows.map((r) => ({
+        n: r.n,
+        citation: sliceUtf8(r.citation ?? '', 512, '…'),
+        verdict: r.verdict,
+        flagged: r.flagged,
+      })),
+    };
+  }
+  while (byteLen(out) >= MAX_BYTES && Array.isArray(out.rows) && out.rows.length > 0) {
+    out = { ...out, rows: out.rows.slice(0, Math.floor(out.rows.length / 2)), truncated: true };
+  }
+  if (byteLen(out) < MAX_BYTES) return out;
+
+  if (typeof out.markdown === 'string') {
+    const { markdown, ...rest } = out;
+    out = { ...rest, truncated: true };
+  }
+  if (byteLen(out) >= MAX_BYTES && out.source && typeof out.source === 'object' && typeof out.source.title === 'string') {
+    out = { ...out, source: { ...out.source, title: sliceUtf8(out.source.title, 256, '…') }, truncated: true };
   }
   return out;
 }

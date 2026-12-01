@@ -16,7 +16,19 @@ import {
 
 // ── fakes ────────────────────────────────────────────────────────────────
 
-/** In-memory Custom Entity Store mock: entity('orgsource').query().index('by-source-key').getMany(). */
+const ORGSOURCE_DECLARED_ATTRS = new Set([
+  'sourceKey', 'title', 'pageId', 'pageUrl', 'version', 'registeredBy', 'registeredAt',
+  'status', 'archived', 'archivedAt', 'supersededBy', 'repealed', 'labels', 'clauses', 'chunks',
+]);
+
+class ForgeEntityLimitError extends Error {
+  constructor(msg) { super(msg); this.name = 'ForgeEntityLimitError'; this.code = 'COMPLEX_QUERY_PAGE_LIMIT_NOT_IN_RANGE'; }
+}
+class ForgeUndeclaredAttributeError extends Error {
+  constructor(msg) { super(msg); this.name = 'ForgeUndeclaredAttributeError'; this.code = 'INVALID_ENTITY_ATTRIBUTE'; }
+}
+
+/** In-memory Custom Entity Store mock enforcing Forge limit<=100, non-null declared schema, and 240 KiB cap. */
 function fakeEntityKvs({ pageSize = 100 } = {}) {
   const map = new Map();
   let getManyCalls = 0;
@@ -26,20 +38,52 @@ function fakeEntityKvs({ pageSize = 100 } = {}) {
     entity(name) {
       assert.equal(name, 'orgsource');
       return {
-        set: async (k, v) => { map.set(k, JSON.parse(JSON.stringify(v))); },
+        set: async (k, v) => {
+          if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Entity value must be an object');
+          for (const [attr, val] of Object.entries(v)) {
+            if (!ORGSOURCE_DECLARED_ATTRS.has(attr)) {
+              throw new ForgeUndeclaredAttributeError(`Undeclared orgsource attribute: ${attr}`);
+            }
+            if (val === null || val === undefined) {
+              throw new Error(`Null/undefined value forbidden for orgsource.${attr}`);
+            }
+          }
+          if (Buffer.byteLength(JSON.stringify(v), 'utf8') > 240 * 1024) {
+            throw new Error('Forge entity item exceeds 240 KiB');
+          }
+          map.set(k, JSON.parse(JSON.stringify(v)));
+        },
         get: async (k) => (map.has(k) ? JSON.parse(JSON.stringify(map.get(k))) : null),
         delete: async (k) => map.delete(k),
         query: () => ({
-          index: () => ({
-            getMany: async ({ cursor } = {}) => {
-              getManyCalls++;
-              const start = cursor ? Number(cursor) : 0;
-              const entries = [...map.entries()].map(([key, value]) => ({ key, value }));
-              const results = entries.slice(start, start + pageSize);
-              const nextCursor = start + pageSize < entries.length ? String(start + pageSize) : null;
-              return { results, nextCursor };
-            },
-          }),
+          index: (idx) => {
+            assert.equal(idx, 'by-source-key');
+            const state = { limit: Math.min(pageSize, 100), cursor: null };
+            const qb = {
+              limit: (n) => {
+                if (!Number.isInteger(n) || n < 1 || n > 100) {
+                  throw new ForgeEntityLimitError(`Forge entity query limit must be 1..100, got ${n}`);
+                }
+                state.limit = Math.min(n, pageSize);
+                return qb;
+              },
+              cursor: (c) => {
+                assert.equal(typeof c, 'string', 'Forge cursor must be a non-empty string');
+                assert.ok(c.length > 0, 'Forge cursor must be non-empty');
+                state.cursor = c;
+                return qb;
+              },
+              getMany: async () => {
+                getManyCalls++;
+                const start = state.cursor ? Number(state.cursor) : 0;
+                const entries = [...map.entries()].map(([key, value]) => ({ key, value }));
+                const results = entries.slice(start, start + state.limit);
+                const nextCursor = start + state.limit < entries.length ? String(start + state.limit) : null;
+                return { results, nextCursor };
+              },
+            };
+            return qb;
+          },
         }),
       };
     },
@@ -235,6 +279,13 @@ test('store: list follows cursors and returns heads only; keys() lists source ke
   assert.deepEqual(heads.map((s) => s.sourceKey), ['A-1', 'B-2', 'C-3']);
   assert.ok(kvs.getManyCalls >= 2, 'list must follow cursors');
   assert.deepEqual(await store.keys(), ['A-1', 'B-2', 'C-3']);
+});
+
+test('store: fakeEntityKvs strictly rejects limit > 100 and undeclared/null attributes', async () => {
+  const kvs = fakeEntityKvs();
+  assert.throws(() => kvs.entity('orgsource').query().index('by-source-key').limit(101), ForgeEntityLimitError);
+  await assert.rejects(() => kvs.entity('orgsource').set('bad', { sourceKey: 'X', undeclared: 1 }), ForgeUndeclaredAttributeError);
+  await assert.rejects(() => kvs.entity('orgsource').set('bad2', { sourceKey: 'X', title: null }), /Null/);
 });
 
 test('store: remove deletes head and chunks; keys stay consistent', async () => {

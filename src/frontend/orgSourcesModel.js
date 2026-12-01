@@ -11,8 +11,10 @@ export function validPageId(pageId) {
   return PAGE_ID_RE.test(String(pageId ?? '').trim());
 }
 
-/** Field-level errors for the register form; empty object when the form is valid. */
-export function formErrors({ pageId, sourceKey } = {}) {
+/** Field-level errors for the register form; empty object when the form is valid.
+ * @param {{ pageId?: string, sourceKey?: string }} [input]
+ */
+export function formErrors({ pageId = '', sourceKey = '' } = {}) {
   const errors = {};
   if (!validPageId(pageId)) errors.pageId = 'Enter the Confluence page ID (digits only).';
   if (!validSourceKey(sourceKey)) {
@@ -29,6 +31,8 @@ export function toOrgRows(sources = []) {
     pageUrl: s.pageUrl ?? null,
     clauses: Number.isFinite(Number(s.clauses)) ? Number(s.clauses) : 0,
     registeredAt: s.registeredAt ?? null,
+    ...(s.status !== undefined ? { status: s.status } : {}),
+    ...(s.archived !== undefined ? { archived: Boolean(s.archived) } : {}),
   }));
 }
 

@@ -1,8 +1,11 @@
 """Generate golden fixtures for the JS port from the legacy Python reference verifier
 (rule mode only, no LLM). Reference implementation: earlier ASEAN project (see README).
 Usage: python3 tools/gen_golden.py [legacy_root]  -> test/fixtures/golden.jsonl"""
-import json, pathlib, sys
-LEG = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/workspace/competitions/demos/14_东盟法律")
+import json, os, pathlib, sys
+raw_leg = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("CITECHECK_LEGACY_ROOT")
+if not raw_leg:
+    sys.exit("Usage: python3 tools/gen_golden.py <legacy_reference_root>  (or set CITECHECK_LEGACY_ROOT)")
+LEG = pathlib.Path(raw_leg)
 sys.path.insert(0, str(LEG / "verifier"))
 import verify  # noqa
 AS_OF = "2026-11-10"

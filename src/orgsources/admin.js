@@ -2,6 +2,7 @@
 import { parseClauses } from './parse.js';
 
 export const SOURCE_KEY_RE = /^[A-Za-z][A-Za-z0-9-]{1,30}$/;
+export const PAGE_ID_RE = /^\d{1,20}$/;
 const ARCHIVED_STATUS_SET = new Set(['archived', 'trashed', 'deleted', 'historical', 'superseded', 'deprecated', 'repealed', 'obsolete']);
 const ARCHIVED_LABEL_RE = /^(?:archived|superseded|deprecated|repealed|obsolete)$/iu;
 const ARCHIVED_TITLE_RE = /^\s*\[(?:ARCHIVED|SUPERSEDED|DEPRECATED|REPEALED|OBSOLETE|已归档|已废止)\]/iu;
@@ -13,16 +14,20 @@ const ARCHIVED_TITLE_RE = /^\s*\[(?:ARCHIVED|SUPERSEDED|DEPRECATED|REPEALED|OBSO
 export function createOrgSourceAdmin({ store, client, now, registeredBy = null } = {}) {
   const nowFn = now ?? (() => new Date());
 
-  async function registerPage({ pageId, sourceKey } = {}) {
+  async function registerPage({ pageId, sourceKey } = {}, context = null) {
+    const pid = String(pageId ?? '').trim();
+    if (!PAGE_ID_RE.test(pid)) {
+      throw new Error(`Invalid pageId "${pid}": expected a numeric Confluence page ID.`);
+    }
     const key = String(sourceKey ?? '').trim();
     if (!SOURCE_KEY_RE.test(key)) {
       throw new Error(`Invalid sourceKey "${key}": expected ^[A-Za-z][A-Za-z0-9-]{1,30}$ (2-31 chars, starting with a letter).`);
     }
-    const page = await client.getConfluencePage(pageId);
+    const page = await client.getConfluencePage(pid);
     let labels = Array.isArray(page?.labels) ? page.labels : undefined;
     if (!labels && typeof client?.getConfluenceLabels === 'function') {
       try {
-        const fetched = await client.getConfluenceLabels(page?.id ?? pageId);
+        const fetched = await client.getConfluenceLabels(page?.id ?? pid);
         if (Array.isArray(fetched) && fetched.length) labels = fetched;
       } catch {
         // Optional label inspection: never block page registration if label read fails.
@@ -36,13 +41,14 @@ export function createOrgSourceAdmin({ store, client, now, registeredBy = null }
       || ARCHIVED_TITLE_RE.test(String(page?.title ?? '')),
     );
     const parsed = parseClauses(page?.text, { sourceKey: key, title: page?.title });
+    const actor = context?.accountId != null ? String(context.accountId).trim() || registeredBy : registeredBy;
     const record = {
       sourceKey: key,
       title: page?.title ?? null,
-      pageId: page?.id ?? pageId,
+      pageId: page?.id ?? pid,
       pageUrl: page?.url ?? null,
       version: page?.version ?? null,
-      registeredBy,
+      registeredBy: actor,
       registeredAt: nowFn().toISOString(),
       clauses: parsed.clauses,
     };

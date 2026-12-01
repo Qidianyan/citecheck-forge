@@ -28,11 +28,12 @@ test('share-report rejects unknown modes without calling anything', async () => 
   assert.equal(calls.length, 0);
 });
 
-test('export-report returns markdown plus link', async () => {
-  const { share } = fakeShare();
-  const out = await createRovoShareActions(share).exportReport({ context: { jira: { issueKey: 'LEGAL-12' } } }, {});
+test('export-report returns markdown plus link and never trusts payload.context.accountId when context.accountId is absent', async () => {
+  const { share, calls } = fakeShare();
+  const out = await createRovoShareActions(share).exportReport({ context: { jira: { issueKey: 'LEGAL-12' }, accountId: 'SPOOFED-ADMIN' } }, {});
   assert.equal(out.link, 'https://s/x');
   assert.equal(out.markdown, 'md');
+  assert.equal(calls[0].ctx.accountId, null);
 });
 
 test('manifest declares share-report (CREATE) and export-report (GET) on the agent with handlers in index.js', async () => {

@@ -75,7 +75,8 @@ export function createEventHandlers(opts = {}) {
       const age = nowFn().getTime() - new Date(prev.verifiedAt).getTime();
       if (age >= 0 && age < DEBOUNCE_MS) return 'debounced';
     }
-    if (version != null && prev?.version != null && String(prev.version) === String(version)) {
+    const prevVersion = prev?.version ?? prev?.source?.version ?? null;
+    if (version != null && prevVersion != null && String(prevVersion) === String(version)) {
       return 'duplicate-version';
     }
     return null;
@@ -145,8 +146,8 @@ export function createEventHandlers(opts = {}) {
         const payload = product === 'jira' ? { issueKey: id } : { contentId: id };
         // the actions record the audit entry themselves when they own an audit store
         const result = await actions.verifyContent(payload, { trigger: 'event' });
-        if (body.version != null) {
-          // store version on the result so later triggers can dedup on it
+        if (body.version != null && result?.version == null) {
+          // store version on the result only when verifyContent did not already capture a live version
           await store.saveResult(product, id, { ...result, version: body.version }, str(body.accountId));
         }
         if (actions.recordsAudit !== true) {

@@ -8,6 +8,13 @@ const ENTITY = 'orgsource';
 const KEY_ALPHABET_RE = /[^A-Za-z0-9-_.:]/gu;
 const MAX_KEY_CHARS = 100;
 const MAX_BYTES = 240 * 1024;
+const ENTITY_QUERY_MAX_LIMIT = 100;
+
+function nonEmptyStr(v) {
+  if (v == null) return undefined;
+  const s = String(v);
+  return s.trim() ? s : undefined;
+}
 
 /** Keep only [A-Za-z0-9-_.:] and cap at 100 chars; never empty. */
 export function sanitiseSourceKey(sourceKey) {
@@ -33,10 +40,10 @@ export function createOrgSourceStore({ kvs } = {}) {
     return cached;
   };
 
-  async function dropChunks(sourceKey, count) {
-    if (!count) return;
+  async function dropChunks(sourceKey, fromIndex, toIndex) {
+    if (!toIndex || fromIndex > toIndex) return;
     const e = (await resolveKvs()).entity(ENTITY);
-    for (let i = 1; i <= count; i++) {
+    for (let i = fromIndex; i <= toIndex; i++) {
       if (typeof e.delete === 'function') await e.delete(chunkKey(sourceKey, i));
       else if (typeof e.del === 'function') await e.del(chunkKey(sourceKey, i));
       else await e.remove(chunkKey(sourceKey, i));
@@ -47,29 +54,39 @@ export function createOrgSourceStore({ kvs } = {}) {
     if (!source?.sourceKey) throw new Error('sourceKey is required to register an org source.');
     const e = (await resolveKvs()).entity(ENTITY);
     const key = headKey(source.sourceKey);
-    const head = {
-      sourceKey: source.sourceKey,
-      title: source.title ?? null,
-      pageId: source.pageId ?? null,
-      pageUrl: source.pageUrl ?? null,
-      version: source.version ?? null,
-      registeredBy: source.registeredBy ?? null,
-      registeredAt: source.registeredAt ?? null,
-    };
-    if (source.status !== undefined) head.status = source.status;
-    if (source.archived !== undefined) head.archived = Boolean(source.archived);
-    if (source.archivedAt !== undefined) head.archivedAt = source.archivedAt;
-    if (source.supersededBy !== undefined) head.supersededBy = source.supersededBy;
-    if (source.repealed !== undefined) head.repealed = source.repealed;
-    if (source.labels !== undefined) head.labels = Array.isArray(source.labels) ? [...source.labels] : [];
+    const head = { sourceKey: String(source.sourceKey) };
+    const title = nonEmptyStr(source.title);
+    const pageId = nonEmptyStr(source.pageId);
+    const pageUrl = nonEmptyStr(source.pageUrl);
+    const registeredBy = nonEmptyStr(source.registeredBy);
+    const registeredAt = nonEmptyStr(source.registeredAt);
+    const status = nonEmptyStr(source.status);
+    const archivedAt = nonEmptyStr(source.archivedAt);
+    const supersededBy = nonEmptyStr(source.supersededBy);
+    const repealed = nonEmptyStr(source.repealed);
+    if (title !== undefined) head.title = title;
+    if (pageId !== undefined) head.pageId = pageId;
+    if (pageUrl !== undefined) head.pageUrl = pageUrl;
+    if (source.version != null && Number.isFinite(Number(source.version))) head.version = Math.trunc(Number(source.version));
+    if (registeredBy !== undefined) head.registeredBy = registeredBy;
+    if (registeredAt !== undefined) head.registeredAt = registeredAt;
+    if (status !== undefined) head.status = status;
+    if (source.archived !== undefined && source.archived !== null) head.archived = Boolean(source.archived);
+    if (archivedAt !== undefined) head.archivedAt = archivedAt;
+    if (supersededBy !== undefined) head.supersededBy = supersededBy;
+    if (repealed !== undefined) head.repealed = repealed;
+    if (source.labels !== undefined && source.labels !== null) head.labels = Array.isArray(source.labels) ? [...source.labels] : [];
     const clauses = Array.isArray(source.clauses) ? source.clauses : [];
     const old = await e.get(key);
     const oldHead = old && typeof old === 'object' ? old : null;
-    if (oldHead && oldHead.chunks) await dropChunks(source.sourceKey, oldHead.chunks);
+    const oldChunks = Number(oldHead?.chunks) || 0;
 
+    // Write new payload (chunks + head) BEFORE deleting stale excess chunks so a transient write
+    // failure can never leave an existing registered policy with missing chunks.
     const whole = { ...head, clauses };
     if (byteLen(whole) <= MAX_BYTES) {
       await e.set(key, whole);
+      if (oldChunks > 0) await dropChunks(source.sourceKey, 1, oldChunks);
       return whole;
     }
     // Too big for one item: split clauses greedily across chunk items, mark the head with chunks: n.
@@ -86,6 +103,7 @@ export function createOrgSourceStore({ kvs } = {}) {
     }
     const chunkedHead = { ...head, clauses: [], chunks: chunks.length };
     await e.set(key, chunkedHead);
+    if (oldChunks > chunks.length) await dropChunks(source.sourceKey, chunks.length + 1, oldChunks);
     return chunkedHead;
   }
 
@@ -109,17 +127,19 @@ export function createOrgSourceStore({ kvs } = {}) {
     let cursor = null;
     for (let guard = 0; guard < 1000; guard++) {
       let q = e.query().index('by-source-key');
-      if (typeof q.limit === 'function') q = q.limit(500);
-      if (cursor && typeof q.cursor === 'function') q = q.cursor(cursor);
-      const page = await q.getMany(cursor ? { cursor } : {});
+      if (typeof q.limit === 'function') q = q.limit(ENTITY_QUERY_MAX_LIMIT);
+      const hasBuilderCursor = typeof q.cursor === 'function';
+      if (cursor && hasBuilderCursor) q = q.cursor(String(cursor));
+      const page = hasBuilderCursor ? await q.getMany() : await q.getMany(cursor ? { cursor } : {});
       for (const r of page?.results || []) {
         if (!r || seen.has(r.key)) continue;
         seen.add(r.key);
         if (String(r.key).includes('#')) continue; // chunk items are not heads
         if (r.value) out.push(r.value);
       }
-      if (!page?.nextCursor || page.nextCursor === cursor) break;
-      cursor = page.nextCursor;
+      const next = page?.nextCursor ?? page?.cursor ?? null;
+      if (!next || next === cursor) break;
+      cursor = next;
     }
     return out;
   }
@@ -135,7 +155,7 @@ export function createOrgSourceStore({ kvs } = {}) {
       else await e.remove(key);
       removed = true;
     }
-    if (head?.chunks) await dropChunks(sourceKey, head.chunks);
+    if (head?.chunks) await dropChunks(sourceKey, 1, head.chunks);
     return removed;
   }
 

@@ -33,11 +33,13 @@ async function assertOk(res) {
 }
 
 /**
- * @param {{ api?: object }} opts
- *   api: an @forge/api-shaped module — `asUser()` returning requestConfluence/requestJira, plus the
- *   `route` tagged template. Defaults to a lazy `await import('@forge/api')`.
+ * @param {{ api?: object, mode?: 'user' | 'app' }} opts
+ *   api: an @forge/api-shaped module — `asUser()` / `asApp()` returning requestConfluence/requestJira,
+ *   plus the `route` tagged template. Defaults to a lazy `await import('@forge/api')`.
+ *   mode: 'user' (default, for all interactive Rovo/MCP/UI/Share/Admin calls) or 'app' (ONLY for
+ *   background product triggers and async queue consumers where Forge has no user session).
  */
-export function createAtlassianClient({ api } = {}) {
+export function createAtlassianClient({ api, mode = 'user' } = {}) {
   let cached = api ?? null;
   const resolveApi = async () => {
     if (cached) return cached;
@@ -60,11 +62,29 @@ export function createAtlassianClient({ api } = {}) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = typeof init.body === 'string' ? init.body : JSON.stringify(init.body);
     }
-    const res = await (product === 'confluence' ? a.asUser().requestConfluence : a.asUser().requestJira)(await url, opts);
+    const principal = mode === 'app'
+      ? (typeof a.asApp === 'function' ? a.asApp() : a.asUser())
+      : a.asUser();
+    const res = await (product === 'confluence' ? principal.requestConfluence : principal.requestJira)(await url, opts);
     return assertOk(res);
   }
 
   return {
+    /** Lightweight metadata & permission check: GET /wiki/api/v2/pages/{id} → { id, title, status, version, spaceId, url } */
+    async getConfluencePageMeta(contentId) {
+      const res = await request('confluence', 'GET', route`/wiki/api/v2/pages/${contentId}`);
+      const page = await asJson(res);
+      const links = page?._links ?? {};
+      return {
+        id: String(page?.id ?? contentId),
+        title: page?.title ?? '',
+        status: page?.status ?? 'current',
+        version: page?.version?.number ?? page?.versionNumber ?? null,
+        spaceId: page?.spaceId != null ? String(page.spaceId) : null,
+        url: links.webui ? `${links.base ?? ''}${links.webui}` : `/wiki/pages/${page?.id ?? contentId}`,
+      };
+    },
+
     /** GET /wiki/api/v2/pages/{id}?body-format=storage → { id, title, version, text, url } */
     async getConfluencePage(contentId) {
       const res = await request('confluence', 'GET', route`/wiki/api/v2/pages/${contentId}?body-format=storage`);

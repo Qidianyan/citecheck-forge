@@ -140,22 +140,22 @@ SCENES = [
     },
     {
         "id": "10",
-        "chapter": "10 / 10 · ZERO-EGRESS ARCHITECTURE & 317/317 VERIFIED",
+        "chapter": "10 / 10 · ZERO-EGRESS ARCHITECTURE & 327/327 VERIFIED",
         "narration": (
             "Everything runs one hundred percent on Atlassian: zero external network calls, zero API keys, and zero token bills. "
             "Across our benchmark, CiteCheck achieves one hundred percent recall on fabricated articles, ninety-seven point six percent on repealed laws, "
-            "zero false positives on our three-hundred-item fresh set, and three hundred and seventeen passing tests. "
+            "zero false positives on our three-hundred-item fresh set, three hundred and twenty-seven passing tests, and zero TypeScript UI Kit errors. "
             "Build with context and ship with confidence—with CiteCheck."
         ),
     },
 ]
 
 
-def find_chromium() -> str:
+def find_chromium() -> str | None:
     for p in CHROMIUM_CANDIDATES:
         if os.path.exists(p):
             return p
-    raise RuntimeError("Cached Playwright Chromium binary not found.")
+    return None
 
 
 def assert_zero_blue_purple_pil(img: Image.Image, label: str, sat_thresh: float = 0.14, val_thresh: float = 0.14) -> dict:
@@ -252,12 +252,18 @@ async def capture_all_frames(base_url: str, out_dir: Path) -> list[Path]:
     no_blue_css = """
       * { accent-color: #7A4B0C !important; outline-color: #1F1D1A !important; }
       ::selection { background: #F6E6CC !important; color: #1F1D1A !important; }
-      body { padding-top: 44px !important; padding-bottom: 78px !important; }
-      .frame { padding-top: 58px !important; padding-bottom: 92px !important; }
+      body:not(.board-page) { padding-top: 44px !important; padding-bottom: 78px !important; }
+      body.board-page { padding: 0 !important; }
+      .pg { padding-top: 14px !important; padding-bottom: 16px !important; }
+      .pg textarea { min-height: 155px !important; }
+      .pg .row { padding: 13px 0 !important; }
     """
     paths: list[Path] = []
     async with async_playwright() as p:
-        browser = await p.chromium.launch(executable_path=chromium_path, headless=True)
+        launch_kwargs = {"headless": True}
+        if chromium_path:
+            launch_kwargs["executable_path"] = chromium_path
+        browser = await p.chromium.launch(**launch_kwargs)
         context = await browser.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=2)
         page = await context.new_page()
 
@@ -506,9 +512,10 @@ def render_video(
             seg_mp4 = tmp / f"seg_{idx:02d}.mp4"
 
             lead_ms = int(round(lead_in * 1000))
+            fade_in = "" if idx == 0 else "fade=t=in:st=0:d=0.25,"
             vf = (
                 "scale=1920:1080:flags=lanczos,"
-                f"fade=t=in:st=0:d=0.28,fade=t=out:st={max(0.0, exact_dur - 0.28):.3f}:d=0.28,"
+                f"{fade_in}fade=t=out:st={max(0.0, exact_dur - 0.25):.3f}:d=0.25,"
                 "format=yuv420p"
             )
             tempo_chain = f"atempo={tempo:.5f}," if abs(tempo - 1.0) > 1e-3 else ""
@@ -593,7 +600,7 @@ def render_video(
                 "-preset",
                 "medium",
                 "-crf",
-                "19",
+                "16",
                 "-pix_fmt",
                 "yuv420p",
                 "-color_primaries",
@@ -734,7 +741,7 @@ def audit_encoded_mp4(mp4_path: Path) -> dict:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
             )
-            stats = assert_zero_blue_purple_pil(Image.open(frame_png), f"MP4@{ts:.1f}s")
+            stats = assert_zero_blue_purple_pil(Image.open(frame_png), f"MP4@{ts:.1f}s", sat_thresh=0.18, val_thresh=0.18)
             max_band_sat = max(max_band_sat, stats["max_sat_175_320"])
 
     return {

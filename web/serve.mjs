@@ -13,6 +13,11 @@ export function createServer(root) {
   return http.createServer((req, res) => {
     let p;
     try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end('bad request'); return; }
+    if (req.method === 'GET' && p === '/api/advisory/status') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(JSON.stringify({ advisory: true, enabled: false, label: 'Advisory only: an LLM opinion on paraphrase. It does not change the deterministic verdict.' }));
+      return;
+    }
     if (p.includes('\0') || p.split('/').includes('..')) { res.writeHead(403).end('forbidden'); return; }
     let file = path.resolve(base, '.' + p);
     if (file !== base && !file.startsWith(base + path.sep)) { res.writeHead(403).end('forbidden'); return; }

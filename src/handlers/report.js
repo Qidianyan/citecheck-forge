@@ -3,6 +3,9 @@
 
 import { enrich } from '../core/taxonomy.js';
 import { cpSlice } from '../core/normalize.js';
+import { safeUrl } from '../core/url.js';
+
+export { safeUrl };
 
 export const MAX_ROWS = 60;
 export const MAX_EXCERPT_CP = 600;
@@ -83,23 +86,139 @@ function sourceLabel(source) {
   return source.title || source.name || source.summary || 'pasted text';
 }
 
-/** Serialised size of a value in bytes. */
+const UTF8 = new TextEncoder();
+const MAX_TEXT_FIELD_BYTES = 512;
+const MAX_MARKDOWN_BYTES = 4096;
+const MD_TRUNCATED_NOTE = '\n\n_(Markdown report truncated to stay under 200 KB payload limit)_';
+
+/** Serialised size of a value in UTF-8 bytes (works in both Node.js and browsers). */
 export function byteSize(v) {
-  return Buffer.byteLength(JSON.stringify(v ?? null), 'utf8');
+  return UTF8.encode(JSON.stringify(v ?? null)).byteLength;
 }
 
-/** Belt-and-braces size guard: drop the heaviest per-row fields, then rows, until under the cap. */
+function trimTextBytes(str, maxBytes, suffix = '…') {
+  const raw = String(str ?? '');
+  if (UTF8.encode(raw).byteLength <= maxBytes) return raw;
+  const suffixBytes = UTF8.encode(suffix).byteLength;
+  const budget = Math.max(0, maxBytes - suffixBytes);
+  const cps = Array.from(raw);
+  let lo = 0;
+  let hi = cps.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (UTF8.encode(cps.slice(0, mid).join('')).byteLength <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  return `${cps.slice(0, lo).join('')}${suffix}`;
+}
+
+function shrinkRow(r) {
+  if (!r || typeof r !== 'object') return r;
+  const { original_excerpt, sentence, evidence, crossref, ...rest } = r;
+  return rest;
+}
+
+function capRowStrings(r) {
+  if (!r || typeof r !== 'object') return r;
+  const out = { ...r };
+  if (typeof out.citation === 'string' && UTF8.encode(out.citation).byteLength > MAX_TEXT_FIELD_BYTES) {
+    out.citation = trimTextBytes(out.citation, MAX_TEXT_FIELD_BYTES);
+  }
+  if (typeof out.reason_en === 'string' && UTF8.encode(out.reason_en).byteLength > MAX_TEXT_FIELD_BYTES) {
+    out.reason_en = trimTextBytes(out.reason_en, MAX_TEXT_FIELD_BYTES);
+  }
+  if (typeof out.law_title === 'string' && UTF8.encode(out.law_title).byteLength > MAX_TEXT_FIELD_BYTES) {
+    out.law_title = trimTextBytes(out.law_title, MAX_TEXT_FIELD_BYTES);
+  }
+  if (Array.isArray(out.advisories)) {
+    out.advisories = out.advisories.slice(0, MAX_ADVISORIES).map((a) => trimTextBytes(a, 256));
+  }
+  return out;
+}
+
+function capCitationItem(c) {
+  if (!c || typeof c !== 'object') return c;
+  const out = { ...c };
+  if (typeof out.citation === 'string' && UTF8.encode(out.citation).byteLength > MAX_TEXT_FIELD_BYTES) {
+    out.citation = trimTextBytes(out.citation, MAX_TEXT_FIELD_BYTES);
+  }
+  if (typeof out.quote === 'string' && UTF8.encode(out.quote).byteLength > MAX_TEXT_FIELD_BYTES) {
+    out.quote = trimTextBytes(out.quote, MAX_TEXT_FIELD_BYTES);
+  }
+  if (typeof out.law_hint === 'string' && UTF8.encode(out.law_hint).byteLength > 256) {
+    out.law_hint = trimTextBytes(out.law_hint, 256);
+  }
+  return out;
+}
+
+function shrinkArrayToFit(out, key, { minLen = 0, initialCap = null } = {}) {
+  if (!Array.isArray(out?.[key])) return out;
+  let next = out;
+  if (initialCap != null && next[key].length > initialCap) {
+    next = { ...next, [key]: next[key].slice(0, initialCap), truncated: true };
+  }
+  while (byteSize(next) >= MAX_PAYLOAD_BYTES && next[key].length > minLen) {
+    const keep = Math.max(minLen, Math.floor(next[key].length / 2));
+    if (keep === next[key].length) break;
+    next = { ...next, [key]: next[key].slice(0, keep), truncated: true };
+  }
+  return next;
+}
+
+/** Belt-and-braces size guard: trim heaviest fields/lists iteratively until strictly under the 200 KB cap. */
 export function fitPayload(x) {
   if (byteSize(x) < MAX_PAYLOAD_BYTES) return x;
-  let out = x;
-  if (Array.isArray(out?.rows)) {
-    out = { ...out, rows: out.rows.map(({ original_excerpt, sentence, evidence, crossref, ...rest }) => rest) };
+  let out = x && typeof x === 'object' ? { ...x } : x;
+  if (!out || typeof out !== 'object') return out;
+
+  if (Array.isArray(out.rows)) out = { ...out, rows: out.rows.map(shrinkRow) };
+  if (Array.isArray(out.results)) out = { ...out, results: out.results.map(shrinkRow) };
+  if (byteSize(out) < MAX_PAYLOAD_BYTES) return out;
+
+  if (typeof out.input === 'string' && UTF8.encode(out.input).byteLength > MAX_TEXT_FIELD_BYTES) {
+    out = { ...out, input: trimTextBytes(out.input, MAX_TEXT_FIELD_BYTES), truncated: true };
   }
-  if (byteSize(out) >= MAX_PAYLOAD_BYTES && Array.isArray(out?.rows)) {
-    out = { ...out, rows: out.rows.slice(0, Math.floor(MAX_ROWS / 2)), truncated: true };
+  if (typeof out.query === 'string' && UTF8.encode(out.query).byteLength > MAX_TEXT_FIELD_BYTES) {
+    out = { ...out, query: trimTextBytes(out.query, MAX_TEXT_FIELD_BYTES), truncated: true };
   }
-  if (byteSize(out) >= MAX_PAYLOAD_BYTES && Array.isArray(out?.citations)) {
-    out = { ...out, citations: out.citations.slice(0, 150), truncated: true, total: out.total ?? out.citations.length };
+  if (typeof out.markdown === 'string' && UTF8.encode(out.markdown).byteLength > MAX_MARKDOWN_BYTES) {
+    out = { ...out, markdown: trimTextBytes(out.markdown, MAX_MARKDOWN_BYTES, MD_TRUNCATED_NOTE), truncated: true };
+  }
+  if (byteSize(out) < MAX_PAYLOAD_BYTES) return out;
+
+  if (Array.isArray(out.rows)) {
+    out = { ...out, rows: out.rows.map(capRowStrings), truncated: true };
+  }
+  if (Array.isArray(out.results)) {
+    out = { ...out, results: out.results.map(capRowStrings), truncated: true };
+  }
+  if (Array.isArray(out.citations)) {
+    out = { ...out, total: out.total ?? out.citations.length, citations: out.citations.map(capCitationItem), truncated: true };
+  }
+  if (Array.isArray(out.policies)) {
+    out = {
+      ...out,
+      policies: out.policies.map(({ matching_clauses, clause_ids, title, ...rest }) => ({
+        ...rest,
+        ...(title !== undefined ? { title: title == null ? null : trimTextBytes(title, 256) } : {}),
+      })),
+      truncated: true,
+    };
+  }
+  if (byteSize(out) < MAX_PAYLOAD_BYTES) return out;
+
+  out = shrinkArrayToFit(out, 'rows', { minLen: 0, initialCap: Math.floor(MAX_ROWS / 2) });
+  out = shrinkArrayToFit(out, 'results', { minLen: 0, initialCap: Math.floor(MAX_ROWS / 2) });
+  out = shrinkArrayToFit(out, 'citations', { minLen: 0, initialCap: 150 });
+  out = shrinkArrayToFit(out, 'policies', { minLen: 0 });
+  out = shrinkArrayToFit(out, 'sources', { minLen: 0 });
+  if (byteSize(out) < MAX_PAYLOAD_BYTES) return out;
+
+  if (typeof out.markdown === 'string') {
+    out = { ...out, markdown: MD_TRUNCATED_NOTE.trim(), truncated: true };
+  }
+  if (byteSize(out) >= MAX_PAYLOAD_BYTES && out.source && typeof out.source === 'object' && typeof out.source.title === 'string') {
+    out = { ...out, source: { ...out.source, title: trimTextBytes(out.source.title, 256) }, truncated: true };
   }
   return out;
 }
@@ -163,9 +282,10 @@ export function toMarkdown(report) {
     '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const r of report.rows || []) {
+    const href = safeUrl(r.evidence);
     lines.push(`| ${[
       r.n, esc(r.citation), esc(lawCell(r)), `**${statusOf(r).title}**${verdictText(r) && verdictText(r).toUpperCase() !== statusOf(r).title ? ` ${esc(verdictText(r))}` : ''}`, esc(typeCell(r)), esc(whyCell(r)),
-      r.evidence ? `[official text](${r.evidence})` : '—',
+      href ? `[official text](${href})` : '—',
     ].join(' | ')} |`);
   }
   if (report.truncated) lines.push('', `_(first ${MAX_ROWS} rows; flagged citations listed first)_`);
@@ -184,11 +304,13 @@ export function statusMacro(r) {
 
 /** Report → Confluence storage-format XHTML (h3, summary paragraph, table; all dynamic text escaped). */
 export function toConfluenceStorage(report) {
-  const cell = (v) => `<td>${escHtml(v)}</td>`;
-  const rows = (report.rows || []).map((r) => `<tr><td>${r.n}</td><td>${escHtml(r.citation)}</td>`
-    + `<td>${escHtml(lawCell(r))}</td><td>${statusMacro(r)}${verdictText(r) && verdictText(r).toUpperCase() !== statusOf(r).title ? ` ${escHtml(verdictText(r))}` : ''}</td><td>${escHtml(typeCell(r))}</td>`
-    + `<td>${escHtml(whyCell(r))}</td>`
-    + `<td>${r.evidence ? `<a href="${escHtml(r.evidence)}">official text</a>` : '—'}</td></tr>`);
+  const rows = (report.rows || []).map((r) => {
+    const href = safeUrl(r.evidence);
+    return `<tr><td>${r.n}</td><td>${escHtml(r.citation)}</td>`
+      + `<td>${escHtml(lawCell(r))}</td><td>${statusMacro(r)}${verdictText(r) && verdictText(r).toUpperCase() !== statusOf(r).title ? ` ${escHtml(verdictText(r))}` : ''}</td><td>${escHtml(typeCell(r))}</td>`
+      + `<td>${escHtml(whyCell(r))}</td>`
+      + `<td>${href ? `<a href="${escHtml(href)}">official text</a>` : '—'}</td></tr>`;
+  });
   return [
     '<h3>CiteCheck citation report</h3>',
     `<p>${escHtml(summaryLine(report))}</p>`,
@@ -210,17 +332,20 @@ export function toJiraAdf(report) {
   const statusNode = (r) => ({ type: 'status', attrs: { text: statusOf(r).title, color: statusOf(r).adf, localId: `cc-${r.n}` } });
   const headerCells = ['#', 'Citation', 'Law', 'Verdict', 'Type', 'Why', 'Source']
     .map((h) => ({ type: 'tableHeader', content: [para(h)] }));
-  const cellsOf = (r) => [
-    { type: 'tableCell', content: [para(String(r.n))] },
-    { type: 'tableCell', content: [para(r.citation ?? '')] },
-    { type: 'tableCell', content: [para(lawCell(r))] },
-    { type: 'tableCell', content: [{ type: 'paragraph', content: [statusNode(r), ...(verdictText(r) && verdictText(r).toUpperCase() !== statusOf(r).title ? [text(` ${verdictText(r)}`)] : [])] }] },
-    { type: 'tableCell', content: [para(typeCell(r))] },
-    { type: 'tableCell', content: [para(whyCell(r))] },
-    r.evidence
-      ? { type: 'tableCell', content: [{ type: 'paragraph', content: [linkText(r.evidence)] }] }
-      : { type: 'tableCell', content: [para('—')] },
-  ];
+  const cellsOf = (r) => {
+    const href = safeUrl(r.evidence);
+    return [
+      { type: 'tableCell', content: [para(String(r.n))] },
+      { type: 'tableCell', content: [para(r.citation ?? '')] },
+      { type: 'tableCell', content: [para(lawCell(r))] },
+      { type: 'tableCell', content: [{ type: 'paragraph', content: [statusNode(r), ...(verdictText(r) && verdictText(r).toUpperCase() !== statusOf(r).title ? [text(` ${verdictText(r)}`)] : [])] }] },
+      { type: 'tableCell', content: [para(typeCell(r))] },
+      { type: 'tableCell', content: [para(whyCell(r))] },
+      href
+        ? { type: 'tableCell', content: [{ type: 'paragraph', content: [linkText(href)] }] }
+        : { type: 'tableCell', content: [para('—')] },
+    ];
+  };
   return {
     type: 'doc',
     version: 1,

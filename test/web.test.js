@@ -9,6 +9,8 @@ import { build } from '../web/build.mjs';
 import { buildStoryboard, MOCK_LABEL, STATE_TITLES } from '../tools/storyboard/build-storyboard.mjs';
 import { createServer } from '../web/serve.mjs';
 import { verify } from '../src/core/index.js';
+import { parseClauses } from '../src/orgsources/parse.js';
+import { verifyOrgCitations } from '../src/orgsources/verify.js';
 import { buildReport, toMarkdown } from '../src/handlers/report.js';
 import { toViewModel } from '../src/frontend/viewModel.js';
 import { SAMPLES } from '../web/src/samples.js';
@@ -50,9 +52,9 @@ after(() => {
   if (storyboard?.out) fs.rmSync(storyboard.out, { recursive: true, force: true });
 });
 
-test('build produces pages, core, corpus, samples, icons, hero and BUILD.json with NO /mock/ directory', () => {
+test('build produces pages, core, orgsources, corpus, samples, icons, hero and BUILD.json with NO /mock/ directory', () => {
   for (const f of ['index.html', 'playground.html', 'styles.css', 'app.js', 'render.js', 'samples.js', 'icons.js', 'hero.json', 'BUILD.json',
-    'core/index.js', 'corpus/laws.js', 'corpus/aliases_en.js', 'handlers/report.js']) {
+    'core/index.js', 'orgsources/parse.js', 'orgsources/extract.js', 'orgsources/verify.js', 'corpus/laws.js', 'corpus/aliases_en.js', 'handlers/report.js']) {
     assert.ok(fs.existsSync(path.join(DIST, f)), f);
   }
   assert.equal(fs.existsSync(path.join(DIST, 'mock')), false, 'web/dist/mock must not exist in production build');
@@ -61,14 +63,19 @@ test('build produces pages, core, corpus, samples, icons, hero and BUILD.json wi
   assert.ok(b.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && !f.path.startsWith('mock/')));
 });
 
-test('shipped core has no Node builtin imports', () => {
+test('shipped core, orgsources and report renderer have no Node builtin imports or Buffer globals', () => {
   for (const f of fs.readdirSync(path.join(DIST, 'core'))) assert.ok(!/from\s+['"](node:|fs|path|crypto)['"]/.test(read(`core/${f}`)), f);
-  assert.ok(!/from\s+['"]node:/.test(read('handlers/report.js')));
+  for (const f of fs.readdirSync(path.join(DIST, 'orgsources'))) assert.ok(!/from\s+['"](node:|fs|path|crypto)['"]/.test(read(`orgsources/${f}`)), f);
+  const repSrc = read('handlers/report.js');
+  assert.ok(!/from\s+['"]node:/.test(repSrc));
+  assert.ok(!/\bBuffer\./.test(repSrc), 'handlers/report.js must be browser-safe without Buffer.*');
 });
 
-test('pages: no emoji, no mock links, no external src/href except https official sources, icons inline from Phosphor', () => {
+test('pages: Apache-2.0 licence consistent, no emoji, no mock links, no external src/href except https official sources, icons inline from Phosphor', () => {
   for (const f of ['index.html', 'playground.html']) {
     const html = read(f);
+    assert.ok(html.includes('Apache-2.0'), `${f} must declare Apache-2.0 licence`);
+    assert.ok(!/MIT licence/i.test(html), `${f} must not contradict Apache-2.0 with MIT licence`);
     assert.ok(!EMOJI.test(html), f);
     assert.ok(!/mock\/index\.html/i.test(html), `${f} must not link to mock renders`);
     assert.ok(!/\ssrc=["']https?:/i.test(html), f);
@@ -95,22 +102,39 @@ test('CSS, HTML & SVG assets: zero blue, deep teal, cyan or purple hues; 480px m
 test('text contrast ≥ 4.5:1 for ink, secondary ink and verdict colours on their backgrounds', () => {
   const lum = (hex) => { const c = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  for (const [fg, bg] of [['1F1D1A', 'F5F0E6'], ['4A4640', 'F5F0E6'], ['5F5205', 'ECE8CF'], ['B3201E', 'F6DEDA'], ['7A4B0C', 'F6E6CC'], ['5B5750', 'ECE7DD'], ['B3201E', 'F5F0E6'], ['F5F0E6', '2E5A36']]) {
+  for (const [fg, bg] of [['1F1D1A', 'F5F0E6'], ['4A4640', 'F5F0E6'], ['2E5A36', 'E6EDE4'], ['2E5A36', 'F5F0E6'], ['B3201E', 'F6DEDA'], ['7A4B0C', 'F6E6CC'], ['5B5750', 'ECE7DD'], ['B3201E', 'F5F0E6'], ['F5F0E6', '2E5A36']]) {
     assert.ok(ratio(fg, bg) >= 4.5, `${fg} on ${bg}: ${ratio(fg, bg).toFixed(2)}`);
   }
 });
 
 test('hero.json verdicts equal the Node verifier on the demo memo', () => {
   const hero = JSON.parse(read('hero.json'));
-  const live = verify(MEMO, { asOf: '2026-11-10', crossref: true });
+  const live = verify(MEMO, { asOf: hero.asOf, crossref: true });
   assert.deepEqual(hero.verdicts.map((v) => [v.citation, v.verdict]), live.map((r) => [r.citation, r.verdict]));
   assert.ok(read('index.html').includes('Misattributed'));
 });
 
-test('every sample (EU GDPR/AI Act, US FRCP Rule 11, VN, ID, TH, ZH) yields citations and at least one flagged verdict', () => {
-  assert.ok(SAMPLES.some((s) => s.id === 'eu') && SAMPLES.some((s) => s.id === 'us'));
+test('every sample (EU GDPR/AI Act, US FRCP Rule 11, Org Policies, VN, ID, TH, ZH) yields citations and at least one flagged verdict', async () => {
+  assert.ok(SAMPLES.some((s) => s.id === 'eu') && SAMPLES.some((s) => s.id === 'us') && SAMPLES.some((s) => s.id === 'org'));
+  const orgStore = {
+    async keys() { return ['PROC-2026', 'POL-OLD']; },
+    async get(k) {
+      if (k === 'PROC-2026') {
+        return {
+          sourceKey: 'PROC-2026', title: 'Global Procurement Policy', status: 'current',
+          clauses: parseClauses('§ 1 Scope\nApplies to all vendors.\n§ 3 Security\nEvery external software vendor must complete an ISO 27001 or SOC 2 Type II security review before contract execution.\n§ 7 Approval limits\nPurchase orders exceeding USD 50,000 require written approval from the Chief Financial Officer and General Counsel.').clauses,
+        };
+      }
+      if (k === 'POL-OLD') {
+        return { sourceKey: 'POL-OLD', title: 'Legacy Policy', status: 'archived', archived: true, clauses: [{ id: '3', heading: 'Logs', text: 'Indefinite retention.' }] };
+      }
+      return null;
+    },
+  };
   for (const s of SAMPLES) {
-    const r = verify(s.text, { asOf: '2026-11-10', crossref: true, country: s.country || null });
+    const core = verify(s.text, { asOf: '2026-12-01', crossref: true, country: s.country || null });
+    const org = s.id === 'org' ? await verifyOrgCitations(s.text, { store: orgStore, asOf: '2026-12-01' }) : [];
+    const r = [...core, ...org];
     assert.ok(r.length >= 1, s.id);
     assert.ok(r.some((x) => ['ARTICLE_NOT_FOUND', 'CONTENT_MISMATCH', 'NOT_IN_FORCE'].includes(x.verdict)), s.id);
   }

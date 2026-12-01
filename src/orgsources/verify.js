@@ -188,7 +188,7 @@ function row(c, src, verdict, types, reason_en, original_excerpt, quote_score, e
     verdict,
     hallucination_types: types,
     reason_en,
-    evidence: src ? src.pageUrl : null,
+    evidence: src?.pageUrl ?? null,
     original_excerpt,
     quote_score: quote_score ?? null,
   };

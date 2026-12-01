@@ -1,5 +1,8 @@
 // Pure decision logic for the byline / issue panel and the Share modal. No @forge imports.
 import { COPY } from './copy.js';
+import { safeUrl } from '../core/url.js';
+
+export { safeUrl };
 
 export const STALE_DAYS = 7;
 export const MAX_NOTE = 500;
@@ -26,8 +29,10 @@ export function isStale(report, { now = new Date(), currentVersion = null } = {}
   return currentVersion != null && checked != null && Number(currentVersion) > Number(checked);
 }
 
-/** One of: loading, error, never-checked, no-citations, flagged, unverifiable-only, clean (+ stale flag). */
-export function panelState({ loading = false, error = null, report = null, now, currentVersion } = {}) {
+/** One of: loading, error, never-checked, no-citations, flagged, unverifiable-only, clean (+ stale flag).
+ * @param {{ loading?: boolean, error?: any, report?: any, now?: Date, currentVersion?: number|string|null }} [opts]
+ */
+export function panelState({ loading = false, error = null, report = null, now = new Date(), currentVersion = null } = {}) {
   if (loading) return { state: 'loading', stale: false };
   if (error) return { state: 'error', stale: false };
   if (!report) return { state: 'never-checked', stale: false };
@@ -51,9 +56,13 @@ export function errorMessage(err) {
   return COPY.errors.GENERIC;
 }
 
-/** Summary lozenges for the header (only non-zero counts, flagged first). */
+/** Summary lozenges for the header (only non-zero counts, flagged first).
+ * @param {any} [summary]
+ * @returns {Array<{ text: string, appearance: 'removed' | 'moved' | 'success' | 'default' }>}
+ */
 export function summaryLozenges(summary = {}) {
   const notInForce = summary?.by_verdict?.NOT_IN_FORCE ?? 0;
+  /** @type {Array<{ text: string, appearance: 'removed' | 'moved' | 'success' | 'default' }>} */
   const out = [];
   if (summary.flagged) out.push({ text: `${summary.flagged} ${COPY.lozenges.flagged}`, appearance: 'removed' });
   if (notInForce) out.push({ text: `${notInForce} ${COPY.lozenges.notInForce}`, appearance: 'moved' });

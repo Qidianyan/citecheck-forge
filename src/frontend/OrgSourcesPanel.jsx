@@ -3,14 +3,28 @@
 // All logic lives in orgSourcesModel.js (pure, tested); this file only binds it to invocations.
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Button, DynamicTable, EmptyState, ErrorMessage, Heading, HelperMessage, Inline, Label, Link, SectionMessage, Spinner, Stack, Text, Textfield,
+  Button, DynamicTable, EmptyState, ErrorMessage, Heading, HelperMessage, Inline, Label, Link, Lozenge, SectionMessage, Spinner, Stack, Text, Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { formErrors, toOrgSourcesViewModel } from './orgSourcesModel.js';
 import { validateOrgForm } from './adminModel.js';
-import { toTable } from './panelModel.js';
+import { toTable, safeUrl } from './panelModel.js';
 
-const HEAD = ['Source key', 'Title', 'Clauses', 'Registered at', 'Page', ''];
+const HEAD = ['Source key', 'Title', 'Status', 'Clauses', 'Registered at', 'Page', ''];
+
+/** Admin resolvers return { error, message } objects instead of throwing; normalise both paths.
+ * @param {string} name
+ * @param {any} [payload]
+ * @returns {Promise<any>}
+ */
+async function callAdmin(name, payload) {
+  /** @type {any} */
+  const out = await invoke(name, payload);
+  if (out && typeof out === 'object' && !Array.isArray(out) && out.error) {
+    throw new Error(out.message || out.error);
+  }
+  return out;
+}
 
 export default function OrgSourcesPanel() {
   const [sources, setSources] = useState(null);
@@ -23,10 +37,11 @@ export default function OrgSourcesPanel() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const list = await invoke('orgList');
+      const list = await callAdmin('orgList');
       setSources(Array.isArray(list) ? list : []);
     } catch (e) {
       setError(e?.message ?? String(e));
+      setSources([]);
     }
   }, []);
 
@@ -39,7 +54,7 @@ export default function OrgSourcesPanel() {
     if (firstError) { setError(firstError); return; }
     setBusy(true);
     try {
-      const res = await invoke('orgRegister', { pageId: pageId.trim(), sourceKey: sourceKey.trim() });
+      const res = await callAdmin('orgRegister', { pageId: pageId.trim(), sourceKey: sourceKey.trim() });
       setNotice(`Registered ${res?.sourceKey}: ${res?.clauses ?? 0} clauses parsed.`);
       setPageId('');
       setSourceKey('');
@@ -55,7 +70,7 @@ export default function OrgSourcesPanel() {
     setError(null);
     setNotice(null);
     try {
-      await invoke('orgRemove', { sourceKey: key });
+      await callAdmin('orgRemove', { sourceKey: key });
       setNotice(`Removed ${key}.`);
       await load();
     } catch (e) { setError(e?.message ?? String(e)); }
@@ -65,30 +80,34 @@ export default function OrgSourcesPanel() {
     setError(null);
     setNotice(null);
     try {
-      const res = await invoke('orgRefresh', { sourceKey: key });
+      const res = await callAdmin('orgRefresh', { sourceKey: key });
       setNotice(`Refreshed ${key}: ${res?.clauses ?? 0} clauses parsed.`);
       await load();
     } catch (e) { setError(e?.message ?? String(e)); }
   }, [load]);
 
-  if (sources === null) return <Spinner />;
+  if (sources === null) return <Spinner label="Loading organisation sources" />;
 
   const vm = toOrgSourcesViewModel(sources, { error, notice });
   const fieldErrors = validateOrgForm({ pageId, sourceKey });
-  const table = toTable(HEAD, vm.rows.map((r) => [
-    r.sourceKey,
-    r.title || '—',
-    String(r.clauses),
-    r.registeredAt || '—',
-    r.pageUrl ? <Link href={r.pageUrl} openNewTab>Open page</Link> : '—',
-    <Inline space="space.050">
-      <Button onClick={() => refresh(r.sourceKey)}>Refresh</Button>
-      <Button appearance="danger" onClick={() => remove(r.sourceKey)}>Remove</Button>
-    </Inline>,
-  ]), (_, i) => vm.rows[i].sourceKey);
+  const table = toTable(HEAD, vm.rows.map((r) => {
+    const pageHref = safeUrl(r.pageUrl);
+    return [
+      r.sourceKey,
+      r.title || '—',
+      <Lozenge appearance={r.archived ? 'moved' : 'success'}>{r.archived ? 'Archived' : (r.status || 'Active')}</Lozenge>,
+      String(r.clauses),
+      r.registeredAt || '—',
+      pageHref ? <Link href={pageHref} openNewTab>Open page</Link> : '—',
+      <Inline space="space.050">
+        <Button onClick={() => refresh(r.sourceKey)}>Refresh</Button>
+        <Button appearance="danger" onClick={() => remove(r.sourceKey)}>Remove</Button>
+      </Inline>,
+    ];
+  }), (_, i) => vm.rows[i].sourceKey);
 
   return (
-    <Stack space="medium">
+    <Stack space="space.200">
       <Heading size="small">Organisation sources</Heading>
 
       {vm.error ? (
@@ -98,7 +117,9 @@ export default function OrgSourcesPanel() {
       ) : null}
 
       {vm.notice ? (
-        <SectionMessage title={vm.notice} appearance="success" />
+        <SectionMessage title={vm.notice} appearance="success">
+          <Text>Registered sources take effect immediately for Confluence, Jira, Rovo and Atlassian MCP checks.</Text>
+        </SectionMessage>
       ) : null}
 
       <Text>Register a Confluence page (a policy or clause library) as a source. Citations like "Policy POL-7 §3" are then checked against it.</Text>

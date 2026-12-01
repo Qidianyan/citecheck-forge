@@ -6,7 +6,7 @@ Built for **Atlassian Codegeist 2026** (*"Build with context. Ship with confiden
 
 ## Core Capabilities
 
-- **Global + ASEAN Official Statute Pack (`src/corpus/`, 33 laws, 3.65 MB, zero external API calls):**
+- **Global + ASEAN Official Statute Pack (`src/corpus/`, 33 laws, `4.47 MiB` / `4,685,785 B`, zero external API calls):**
   - **European Union:** *Regulation (EU) 2016/679 (GDPR)* Articles 1–99; *Regulation (EU) 2024/1689 (EU AI Act)* Articles 1–113.
   - **United States:** *Federal Rules of Civil Procedure (FRCP)* Rules 1–86, including full verbatim **Rule 11** (signing pleadings, representations to the court, and sanctions) and historical abrogation dates (e.g., Rule 84).
   - **ASEAN:** 30 official government gazette statutes across Vietnam (`16`), Indonesia (`8`), and Thailand (`6`), maintaining **1228 / 1228 (100.00%)** golden parity with our reference verifier.
@@ -19,21 +19,21 @@ Built for **Atlassian Codegeist 2026** (*"Build with context. Ship with confiden
     - **100.0% recall** on non-existent articles (**H1**);
     - **97.6% recall** on repealed / not-in-force statutes (**H5**);
     - **100.0% precision (0 false positives across 103 valid citations; 72.2% recall)** on the 301-item fresh untouched-article benchmark;
-    - **94.1% clean held-out precision** (`100.0%` in pure rule mode) on 809 real citations from 4 LLMs (where **75.8%** of checkable LLM citations had an error).
+    - **93.2% precision / 47.8% recall (`F1=63.2%`)** (`100.0%` precision / `33.9%` recall in pure rule mode) on 809 real citations from 4 LLMs (where **75.8%** of checkable LLM citations had an error).
   - **Layer 2 — Source-Grounded Paraphrase Review (`EXISTS_UNQUOTED`):** unquoted cross-language paraphrases are never guessed on; CiteCheck attaches the official `original_excerpt` for labelled Rovo semantic notes and one-click human review.
-- **Native Atlassian Surfaces & Compliance Workflows:**
-  - `confluence:contentBylineItem` & `jira:issuePanel` (UI Kit `@forge/react` 12.5.0, covering 8 lifecycle states including stale-after-edit detection).
-  - Permission-aware 4-way Share dialog with explicit confirmation: footer/issue comment + `citecheck-flagged`/`citecheck-verified` label, child sign-off page, `@mention` teammate forwarding + Jira assignment, and Markdown export.
-  - Background event triggers (`avi:confluence:updated:page`, `avi:jira:updated:issue` → async queue consumer) and formula-injection-safe CSV audit export.
-  - Companion browser playground (`web/`, warm official gazette palette `#F5F0E6` / `#1F1D1A`, zero mock routes in `web/dist/`).
+- **Native Atlassian Surfaces & Enterprise Security Governance:**
+  - `confluence:contentBylineItem` & `jira:issuePanel` (UI Kit `@forge/react` 12.5.0, 0 TypeScript prop diagnostics, displaying H1–H7 badges + official excerpts + live Confluence page-version stale detection).
+  - Permission-aware 4-way Share dialog with explicit confirmation and **IDOR cache exfiltration defense** (`asUser()` read-access check on cached KVS exports/links): footer/issue comment + `citecheck-flagged`/`citecheck-verified` label, child sign-off page, `@mention` teammate forwarding + Jira assignment, and Markdown export.
+  - Background event triggers (`avi:confluence:updated:page`, `avi:jira:updated:issue` → async queue consumer running via `asApp()`, strictly isolated from interactive `asUser()` paths) and real `@forge/kvs` 2.1.2 unwrapped Custom Entity audit log with formula-injection-safe RFC 4180 CSV export.
+  - Companion browser playground (`web/`, OKLCH-harmonized warm official gazette palette `#F5F0E6` / `#1F1D1A` / `#2E5A36` / `#B3201E` / `#7A4B0C`, running both the 33-statute verifier AND editable Confluence org-policy H1/H3/H4/H5 checks locally in-browser with zero mock routes and zero console errors).
 
 ## Run Offline Verification & Tests (No Cloud Credentials Needed)
 
 ```bash
 npm install                       # installs local dev validator (@forge/manifest) & dependencies
-node tools/validate-manifest.cjs  # offline Forge manifest validation -> MANIFEST VALID
-node web/build.mjs                # builds pure live-engine static companion into web/dist/
-node --test "test/*.test.js"      # runs all 317 unit, integration, UI palette & golden parity tests
+node tools/validate-manifest.cjs  # runs 3 official @forge/manifest processors -> MANIFEST VALID (3 processors)
+node web/build.mjs                # builds pure live-engine static companion into web/dist/ (zero /mock/)
+npm test                          # runs all 347 unit, security, UI Kit typecheck, palette & golden parity tests
 npm run eval                      # runs offline evaluation on eval/data/dataset.jsonl (< 5 s)
 ```
 

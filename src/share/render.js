@@ -1,7 +1,7 @@
 // Renderers for share / forward / publish. Pure functions; every dynamic string is escaped and the
 // only attribute value that comes from input (the Atlassian account id) is validated, not just escaped.
 
-import { toConfluenceStorage, toJiraAdf, summaryLine } from '../handlers/report.js';
+import { toConfluenceStorage, toJiraAdf, summaryLine, safeUrl } from '../handlers/report.js';
 
 export const ACCOUNT_ID_RE = /^[A-Za-z0-9:_-]{6,128}$/;
 export const MAX_NOTE = 500;
@@ -37,7 +37,7 @@ export function exportFilename(product, id, date) {
 
 /** Storage body of the published report page: intro, link back to the checked page, full report. */
 export function toReportPageStorage(report, { link } = {}) {
-  const href = typeof link === 'string' && /^(https:\/\/|\/)[^\s"'<>]*$/.test(link) ? link : null;
+  const href = safeUrl(link);
   return [
     `<p>Citation check of <strong>${escXml(itemName(report))}</strong>${href ? ` (<a href="${escXml(href)}">open the checked page</a>)` : ''}. `
       + 'Verdicts are deterministic and link to the official text; unverifiable citations need a person.</p>',
@@ -53,7 +53,7 @@ function assertAccountId(accountId) {
 export function toForwardStorage(report, { accountId, note, link } = {}) {
   assertAccountId(accountId);
   const text = cleanNote(note) || DEFAULT_NOTE;
-  const href = typeof link === 'string' && /^(https:\/\/|\/)[^\s"'<>]*$/.test(link) ? link : null;
+  const href = safeUrl(link);
   return [
     `<p><ac:link><ri:user ri:account-id="${accountId}" /></ac:link> ${escXml(text)}</p>`,
     href ? `<p><a href="${escXml(href)}">${escXml(itemName(report))}</a></p>` : '',
@@ -65,7 +65,7 @@ export function toForwardStorage(report, { accountId, note, link } = {}) {
 export function toForwardAdf(report, { accountId, note, link } = {}) {
   assertAccountId(accountId);
   const text = cleanNote(note) || DEFAULT_NOTE;
-  const href = typeof link === 'string' && /^(https:\/\/|\/)[^\s"'<>]*$/.test(link) ? link : null;
+  const href = safeUrl(link);
   const doc = toJiraAdf(report);
   const intro = { type: 'paragraph', content: [
     { type: 'mention', attrs: { id: accountId, text: '@teammate' } },

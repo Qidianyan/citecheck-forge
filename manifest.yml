@@ -1,5 +1,6 @@
-# CiteCheck — Rovo Agent that verifies legal citations in AI-generated text.
-# app.id is a placeholder until `forge register` is run with the team's Atlassian developer account.
+# CiteCheck — Rovo Agent, Skill & Atlassian MCP app for deterministic legal & corporate-policy citation verification.
+# Runs 100% on Atlassian Forge (zero external egress, zero external API keys).
+# Registered Atlassian Forge app ID (Codegeist 2026); `forge register` overrides if deploying to a new app slot.
 app:
   id: ari:cloud:ecosystem::app/e1e36806-ed58-46b3-b1e4-143d70400101
   runtime:
@@ -14,10 +15,20 @@ app:
             type: string
           id:
             type: string
+          accountId:
+            type: string
           verifiedAt:
             type: string
+          total:
+            type: integer
           flagged:
             type: integer
+          verified:
+            type: integer
+          unverifiable:
+            type: integer
+          trigger:
+            type: string
         indexes:
           - name: by-time
             range:
@@ -26,6 +37,34 @@ app:
         attributes:
           sourceKey:
             type: string
+          title:
+            type: string
+          pageId:
+            type: string
+          pageUrl:
+            type: string
+          version:
+            type: integer
+          registeredBy:
+            type: string
+          registeredAt:
+            type: string
+          status:
+            type: string
+          archived:
+            type: boolean
+          archivedAt:
+            type: string
+          supersededBy:
+            type: string
+          repealed:
+            type: string
+          labels:
+            type: any
+          clauses:
+            type: any
+          chunks:
+            type: integer
         indexes:
           - name: by-source-key
             range:

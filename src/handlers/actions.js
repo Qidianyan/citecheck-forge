@@ -45,8 +45,8 @@ export function resolveTarget(payload) {
 }
 
 /** accountId comes from the Forge context only — never from action inputs. */
-function accountIdOf(context, payload) {
-  return str(context?.accountId) ?? str(payload?.context?.accountId) ?? null;
+function accountIdOf(context) {
+  return str(context?.accountId) ?? null;
 }
 
 export function createActions({ client, store, now, audit, orgStore } = {}) {
@@ -73,12 +73,12 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
   }
 
   /** One audit entry per verification; only written when an audit store was injected. */
-  async function recordAudit(product, id, report, context, payload) {
+  async function recordAudit(product, id, report, context) {
     if (!audit) return;
     await audit.record({
       product,
       id,
-      accountId: accountIdOf(context, payload),
+      accountId: accountIdOf(context),
       verifiedAt: report?.verifiedAt ?? null,
       summary: report?.summary ?? null,
       trigger: context?.trigger ?? 'rovo',
@@ -101,13 +101,24 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
   }
 
   async function readTarget(target) {
-    if (target.kind === 'text') return { text: target.text, source: { type: 'text' } };
+    if (target.kind === 'text') return { text: target.text, source: { type: 'text' }, version: null };
     if (target.kind === 'confluence') {
       const page = await client.getConfluencePage(target.contentId);
-      return { text: page.text, source: { type: 'confluence', id: page.id, title: page.title, url: page.url } };
+      const version = page.version ?? null;
+      return {
+        text: page.text,
+        version,
+        source: {
+          type: 'confluence',
+          id: page.id,
+          title: page.title,
+          url: page.url,
+          ...(version != null ? { version } : {}),
+        },
+      };
     }
     const issue = await client.getJiraIssue(target.issueKey);
-    return { text: issue.text, source: { type: 'jira', key: issue.key, summary: issue.summary, url: issue.url } };
+    return { text: issue.text, version: null, source: { type: 'jira', key: issue.key, summary: issue.summary, url: issue.url } };
   }
 
   return {
@@ -133,6 +144,12 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
     /** Verify a single citation (with optional quote) written by the user. */
     async verifyCitation(payload, context = {}) {
       const citation = str(payload?.citation);
+      if (!citation) {
+        return {
+          error: 'NOT_A_CITATION',
+          hint: 'Accepted patterns: "GDPR Article 33", "EU AI Act Article 5", "FRCP Rule 11", "Policy POL-7 §3", "Điều 45 Luật 91/2025/QH15", "Pasal 13 UU 27/2022", "Section 19 of the Personal Data Protection Act B.E. 2562" — an article/rule/section plus a law or policy key.',
+        };
+      }
       const quote = typeof payload?.quote === 'string' ? payload.quote : '';
       const asOf = asOfOf(payload?.asOf);
       const input = `${citation}${quote ? `: "${quote}"` : ''}`;
@@ -152,15 +169,15 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
       const target = resolveTarget(payload);
       if (!target) return { ...NO_TARGET };
       const asOf = asOfOf(payload?.asOf);
-      const { text, source } = await readTarget(target);
+      const { text, source, version } = await readTarget(target);
       const report = buildReport(await verifyAll(text, asOf), { source, asOf, verifiedAt: nowFn().toISOString() });
-      const out = { ...report, markdown: toMarkdown(report) };
+      const out = { ...report, ...(version != null ? { version } : {}), markdown: toMarkdown(report) };
       if (target.kind === 'confluence') {
-        await store.saveResult('confluence', target.contentId, out, accountIdOf(context, payload));
-        await recordAudit('confluence', target.contentId, out, context, payload);
+        await store.saveResult('confluence', target.contentId, out, accountIdOf(context));
+        await recordAudit('confluence', target.contentId, out, context);
       } else if (target.kind === 'jira') {
-        await store.saveResult('jira', target.issueKey, out, accountIdOf(context, payload));
-        await recordAudit('jira', target.issueKey, out, context, payload);
+        await store.saveResult('jira', target.issueKey, out, accountIdOf(context));
+        await recordAudit('jira', target.issueKey, out, context);
       }
       return fitPayload(out);
     },
@@ -168,10 +185,10 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
     /** True when the actions own the audit store (verifyContent records entries itself). */
     recordsAudit: Boolean(audit),
 
-    /** List the verifiable laws from the bundled corpus, optionally filtered by country (VN/ID/TH). */
+    /** List the verifiable laws from the bundled corpus, optionally filtered by country (EU/US/VN/ID/TH). */
     async listSources(payload = {}) {
       const country = str(payload?.country)?.toUpperCase();
-      const t = today();
+      const t = asOfOf(payload?.asOf);
       // English-only output: corpus free-text notes may carry CJK, so pass dates through and drop the rest.
       const dateOr = (v) => (typeof v === 'string' && DATE_RE.test(v.trim()) ? v.trim() : null);
       const rows = lawsJson
@@ -206,14 +223,17 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
       if (!contentId || !CONTENT_ID_RE.test(contentId)) return { ...NO_TARGET };
       const asOf = asOfOf(payload?.asOf);
       const page = await client.getConfluencePage(contentId);
+      const version = page.version ?? null;
       const report = buildReport(await verifyAll(page.text, asOf), {
-        source: { type: 'confluence', id: page.id, title: page.title, url: page.url },
+        source: { type: 'confluence', id: page.id, title: page.title, url: page.url, ...(version != null ? { version } : {}) },
         asOf, verifiedAt: nowFn().toISOString(),
       });
+      const storedReport = version != null ? { ...report, version } : report;
       const label = labelFor(report);
       await client.postConfluenceFooterComment(contentId, toConfluenceStorage(report));
       if (label) await client.addConfluenceLabels(contentId, [label]);
-      await store.saveResult('confluence', contentId, report, accountIdOf(context, payload));
+      await store.saveResult('confluence', contentId, storedReport, accountIdOf(context));
+      await recordAudit('confluence', contentId, storedReport, { ...context, trigger: context?.trigger ?? 'rovo:post' });
       return fitPayload({ posted: true, label, summary: report.summary });
     },
 
@@ -233,7 +253,8 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
       const label = labelFor(report);
       await client.postJiraComment(issueKey, toJiraAdf(report));
       if (label) await client.addJiraLabels(issueKey, [label]);
-      await store.saveResult('jira', issueKey, report, accountIdOf(context, payload));
+      await store.saveResult('jira', issueKey, report, accountIdOf(context));
+      await recordAudit('jira', issueKey, report, { ...context, trigger: context?.trigger ?? 'rovo:post' });
       return fitPayload({ posted: true, label, summary: report.summary });
     },
   };

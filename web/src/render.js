@@ -24,25 +24,35 @@ export function seal(row, icons) {
 }
 
 function safeHref(u) {
-  return /^https:\/\/[^\s"'<>]+$/.test(String(u || '')) ? String(u) : null;
+  if (typeof u !== 'string') return null;
+  if (/[\u0000-\u001F\u007F]/u.test(u)) return null;
+  const s = u.trim();
+  if (!/^https:\/\//i.test(s) || /[\s"'<>()\\]/u.test(s)) return null;
+  try {
+    const parsed = new URL(s);
+    return parsed.protocol === 'https:' && parsed.hostname && !parsed.username && !parsed.password ? s : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One citation row (report row shape from src/handlers/report.js buildReport). */
 export function rowHtml(row, icons) {
   const href = safeHref(row.evidence);
+  const unitLabel = row.type === 'org' ? 'Clause' : 'Article';
   const sugg = row.suggested_article
-    ? `<p class="row__hint">${icons['arrow-right'] || ''}<span>Did you mean <strong class="mono">Article ${esc(row.suggested_article)}</strong>?</span></p>` : '';
+    ? `<p class="row__hint">${icons['arrow-right'] || ''}<span>Did you mean <strong class="mono">${unitLabel} ${esc(row.suggested_article)}</strong>?</span></p>` : '';
   const adv = (row.advisories || []).map((a) => `<li>${esc(a)}</li>`).join('');
   const excerpt = row.original_excerpt
-    ? `<details class="row__excerpt"><summary>Official text of the cited article</summary><pre>${esc(row.original_excerpt)}</pre></details>` : '';
+    ? `<details class="row__excerpt"><summary>Official text of the cited ${unitLabel.toLowerCase()}</summary><pre>${esc(row.original_excerpt)}</pre></details>` : '';
   const xexcerpt = row.crossref && row.crossref.kind === 'misattributed' && row.crossref.excerpt
-    ? `<details class="row__excerpt"><summary>Where the statement actually is (Article ${esc(row.crossref.suggested_article)})</summary><pre>${esc(row.crossref.excerpt)}</pre></details>` : '';
+    ? `<details class="row__excerpt"><summary>Where the statement actually is (${unitLabel} ${esc(row.crossref.suggested_article)})</summary><pre>${esc(row.crossref.excerpt)}</pre></details>` : '';
   const types = (row.hallucination_types || []).map((h) => `<span class="htype">${esc(h)}</span>`).join('');
   return `<li class="row row--${sealFor(row).tone}">
   <div class="row__margin mono">${esc(row.article ? '§ ' + row.article : '§')}</div>
   <div class="row__body">
     <div class="row__head">${seal(row, icons)}<code class="mono row__cite">${esc(row.citation)}</code>${types}</div>
-    <p class="row__law">${esc(row.law_title || 'Law not in the bundled corpus')}</p>
+    <p class="row__law">${esc(row.law_title || (row.type === 'org' ? row.law : 'Law not in the bundled corpus'))}</p>
     <p class="row__reason">${esc(row.reason_en)}</p>
     ${sugg}
     ${adv ? `<ul class="row__adv">${adv}</ul>` : ''}

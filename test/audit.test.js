@@ -10,25 +10,57 @@ import { toAuditModel } from '../src/frontend/auditModel.js';
 const T0 = new Date('2026-11-10T12:00:00.000Z');
 const now = () => new Date(T0);
 
-/** Custom Entity Store fake: entity('audit') with set/get + query().index('by-time').sort().limit().cursor().getMany(). */
+const AUDIT_DECLARED_ATTRS = new Set([
+  'product', 'id', 'accountId', 'verifiedAt', 'total', 'flagged', 'verified', 'unverifiable', 'trigger',
+]);
+
+class ForgeEntityLimitError extends Error {
+  constructor(msg) { super(msg); this.name = 'ForgeEntityLimitError'; this.code = 'COMPLEX_QUERY_PAGE_LIMIT_NOT_IN_RANGE'; }
+}
+class ForgeUndeclaredAttributeError extends Error {
+  constructor(msg) { super(msg); this.name = 'ForgeUndeclaredAttributeError'; this.code = 'INVALID_ENTITY_ATTRIBUTE'; }
+}
+
+/** Custom Entity Store fake enforcing Forge rules: declared attributes, non-null values, limit <= 100, non-empty string cursor. */
 function fakeEntityKvs() {
   const rows = new Map();
-  const sorted = () => [...rows.values()].sort((a, b) => String(b.verifiedAt).localeCompare(String(a.verifiedAt)));
+  const sorted = () => [...rows.entries()].sort((a, b) => String(b[1].verifiedAt).localeCompare(String(a[1].verifiedAt)));
   const entity = {
-    async set(key, value) { rows.set(key, value); },
-    async get(key) { return rows.get(key) ?? null; },
+    async set(key, value) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Entity value must be an object');
+      for (const [k, v] of Object.entries(value)) {
+        if (!AUDIT_DECLARED_ATTRS.has(k)) throw new ForgeUndeclaredAttributeError(`Undeclared audit attribute: ${k}`);
+        if (v === null || v === undefined) throw new Error(`Null/undefined value forbidden for audit.${k}`);
+      }
+      rows.set(key, JSON.parse(JSON.stringify(value)));
+    },
+    async get(key) { return rows.has(key) ? JSON.parse(JSON.stringify(rows.get(key))) : null; },
     query: () => ({
       index: (name) => {
         assert.equal(name, 'by-time');
         return { sort: (dir) => {
           assert.equal(dir, 'DESC');
-          return { limit: (n) => ({ cursor: (c) => ({
-            getMany: async () => {
-              const all = sorted();
-              const off = c ? Number(c) : 0;
-              return { results: all.slice(off, off + n), cursor: off + n < all.length ? String(off + n) : null };
-            },
-          }) }) };
+          return { limit: (n) => {
+            if (!Number.isInteger(n) || n < 1 || n > 100) {
+              throw new ForgeEntityLimitError(`Forge entity query limit must be 1..100, got ${n}`);
+            }
+            let cur = null;
+            const qb = {
+              cursor: (c) => {
+                assert.equal(typeof c, 'string', 'Forge cursor must be a non-empty string');
+                assert.ok(c.length > 0, 'Forge cursor must be non-empty');
+                cur = c;
+                return qb;
+              },
+              getMany: async () => {
+                const all = sorted();
+                const off = cur ? Number(cur) : 0;
+                const slice = all.slice(off, off + n).map(([key, value]) => ({ key, value }));
+                return { results: slice, nextCursor: off + n < all.length ? String(off + n) : null };
+              },
+            };
+            return qb;
+          } };
         } };
       },
     }),
@@ -164,6 +196,19 @@ test('auditResolvers.auditList: limit/cursor passthrough with sane defaults', as
   const out = await auditList({ payload: { limit: 5 } });
   assert.equal(out.results.length, 1);
   assert.equal(out.results[0].trigger, 'rovo');
+});
+
+test('auditResolvers.auditList: Forge <=100 limit cap enforced by strict fakeEntityKvs', async () => {
+  const kvs = fakeEntityKvs();
+  const audit = createAuditStore({ kvs, now });
+  const { auditList } = createAuditResolvers({ audit });
+  await audit.record({
+    product: 'jira', id: 'L-1', accountId: 'u', verifiedAt: '2026-11-10T00:00:00.000Z',
+    summary: { total: 1, flagged: 1, verified: 0, unverifiable: 0 }, trigger: 'rovo',
+  });
+  const clamped = await auditList({ payload: { limit: 5000 } });
+  assert.equal(clamped.results.length, 1);
+  assert.throws(() => kvs.entity('audit').query().index('by-time').sort('DESC').limit(101), ForgeEntityLimitError);
 });
 
 // ── auditModel ──────────────────────────────────────────────────────────

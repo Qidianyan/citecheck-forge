@@ -17,7 +17,7 @@ const components = new Set(fs.readFileSync(path.join(ROOT, 'tools/uikit/componen
 const glyphs = new Set(fs.readFileSync(path.join(ROOT, 'tools/uikit/icon-glyphs.txt'), 'utf8').split('\n').filter(Boolean));
 const req = createRequire(import.meta.url);
 let ts = null;
-for (const cand of [process.env.CITECHECK_TS, 'typescript', '/workspace/competitions/shared/tools/forge-cli/lib/node_modules/@forge/cli/node_modules/typescript'].filter(Boolean)) {
+for (const cand of [process.env.CITECHECK_TS, 'typescript'].filter(Boolean)) {
   try {
     const m = req(cand);
     const candidate = m?.transpileModule && m?.JsxEmit ? m : (m?.default?.transpileModule && m?.default?.JsxEmit ? m.default : null);
@@ -25,12 +25,32 @@ for (const cand of [process.env.CITECHECK_TS, 'typescript', '/workspace/competit
   } catch { ts = null; }
 }
 
-test('frontend JSX files parse', { skip: ts ? false : 'TypeScript (Forge CLI) not installed' }, () => {
+test('frontend JSX files parse', { skip: ts ? false : 'TypeScript not installed' }, () => {
   for (const f of files) {
     const out = ts.transpileModule(fs.readFileSync(f, 'utf8'), { fileName: f, reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
     const errs = (out.diagnostics || []).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
     assert.deepEqual(errs, [], path.basename(f));
   }
+});
+
+test('frontend JSX files pass strict @forge/react UI Kit 2 TypeScript prop check (0 diagnostics)', { skip: ts ? false : 'TypeScript not installed' }, () => {
+  const prog = ts.createProgram(files, {
+    allowJs: true,
+    checkJs: true,
+    noEmit: true,
+    jsx: ts.JsxEmit.React,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Node10,
+    target: ts.ScriptTarget.ES2022,
+    esModuleInterop: true,
+    skipLibCheck: true,
+    baseUrl: ROOT,
+  });
+  const diags = ts.getPreEmitDiagnostics(prog).map((d) => {
+    const loc = d.file ? `${path.basename(d.file.fileName)}:${d.file.getLineAndCharacterOfPosition(d.start).line + 1}` : 'global';
+    return `${loc} ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`;
+  });
+  assert.deepEqual(diags, []);
 });
 
 test('@forge/react named imports exist in UI Kit', () => {

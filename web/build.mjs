@@ -9,7 +9,7 @@ const WEB = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(WEB, '..');
 const SRC = path.join(WEB, 'src');
 const DIST = path.join(WEB, 'dist');
-const AS_OF = '2026-11-10';
+const AS_OF = '2026-12-01';
 const NODE_BUILTIN_RE = /^\s*import\s[^'"]*['"](node:|fs['"]|path['"]|crypto['"]|os['"]|child_process|http['"]|https['"]|url['"])/m;
 
 function rmrf(p) { fs.rmSync(p, { recursive: true, force: true }); }
@@ -38,10 +38,11 @@ export async function build({ quiet = false } = {}) {
   fs.mkdirSync(DIST, { recursive: true });
   const icons = loadIcons();
 
-  // 1. verifier core + corpus + report renderer, keeping relative import paths
+  // 1. verifier core + org-policy engine + corpus + report renderer, keeping relative import paths
   const coreFiles = fs.readdirSync(path.join(ROOT, 'src/core')).filter((f) => f.endsWith('.js'));
   const shipped = [
     ...coreFiles.map((f) => `src/core/${f}`),
+    'src/orgsources/parse.js', 'src/orgsources/extract.js', 'src/orgsources/verify.js',
     'src/corpus/laws.js', 'src/corpus/aliases_en.js', 'src/handlers/report.js',
   ];
   for (const rel of shipped) {

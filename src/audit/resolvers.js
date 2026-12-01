@@ -4,14 +4,15 @@
 import { toCsv } from './csv.js';
 
 const MAX_ROWS = 5000;
+const MAX_PAGE_LIMIT = 100;
 
 function payloadOf(req) {
   return req?.payload ?? req ?? {};
 }
 
-function limitOf(raw, fallback) {
+function limitOf(raw, fallback, maxCap = MAX_ROWS) {
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), MAX_ROWS) : fallback;
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), maxCap) : fallback;
 }
 
 /**
@@ -24,7 +25,7 @@ export function createAuditResolvers({ audit, now } = {}) {
     /** Paginated audit records, newest first: payload { limit, cursor } → { results, cursor }. */
     async auditList(req = {}) {
       const p = payloadOf(req);
-      return audit.list({ limit: limitOf(p.limit, 100), cursor: p.cursor ?? null });
+      return audit.list({ limit: limitOf(p.limit, MAX_PAGE_LIMIT, MAX_PAGE_LIMIT), cursor: p.cursor ?? null });
     },
 
     /**
@@ -33,7 +34,7 @@ export function createAuditResolvers({ audit, now } = {}) {
      */
     async auditCsv(req = {}) {
       const p = payloadOf(req);
-      const cap = limitOf(p.max, MAX_ROWS);
+      const cap = limitOf(p.max, MAX_ROWS, MAX_ROWS);
       const rows = await audit.all({ max: cap + 1 });
       const truncated = rows.length > cap;
       const csv = toCsv(rows.slice(0, cap));

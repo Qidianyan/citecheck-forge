@@ -1,7 +1,6 @@
-// Forge entry point: the six action functions + the UI resolver, named exactly as manifest.yml's
-// `function: handler: index.<name>` entries expect. Client and store are created lazily — the
-// @forge/* modules are only imported when a method actually needs them, so this file is safe to
-// load in tests without @forge/* installed.
+// Forge entry point: interactive Rovo/MCP/UI handlers run strictly asUser(), while background
+// product triggers and the async recheck consumer run asApp() because Forge event invocations have
+// no interactive user session. Client and store are created lazily so tests run without @forge/*.
 
 import { createAtlassianClient } from './handlers/atlassian.js';
 import { createStore } from './handlers/store.js';
@@ -12,12 +11,15 @@ import { createOrgSourceStore } from './orgsources/store.js';
 import { createShareActions } from './share/shareActions.js';
 import { createRovoShareActions } from './share/rovo.js';
 
-const client = createAtlassianClient();
+const userClient = createAtlassianClient({ mode: 'user' });
+const appClient = createAtlassianClient({ mode: 'app' });
 const store = createStore();
 const audit = createAuditStore();
-const actions = createActions({ client, store, audit, orgStore: createOrgSourceStore() });
-const events = createEventHandlers({ actions, store, client, audit });
-const rovoShare = createRovoShareActions(createShareActions({ client, store, audit }));
+const orgStore = createOrgSourceStore();
+const actions = createActions({ client: userClient, store, audit, orgStore });
+const eventActions = createActions({ client: appClient, store, audit, orgStore });
+const events = createEventHandlers({ actions: eventActions, store, client: appClient, audit });
+const rovoShare = createRovoShareActions(createShareActions({ client: userClient, store, audit }));
 
 export const extractCitations = actions.extractCitations;
 export const verifyCitation = actions.verifyCitation;

@@ -28,12 +28,12 @@
   <section class="pg__input" aria-labelledby="h-in">
     <div class="sticky">
       <p class="kicker">Playground</p>
-      <h1 id="h-in" style="font-size:36px">Check a paragraph.</h1>
-      <p class="note"><i data-icon="shield-check"></i>Runs in your browser. Nothing is uploaded.</p>
+      <h1 id="h-in" style="font-size:32px;margin-bottom:8px">Check a paragraph.</h1>
+      <p class="note" style="margin:0 0 10px"><i data-icon="shield-check"></i>Runs 100% in your browser. Zero uploads.</p>
       <div class="samples" role="group" aria-label="Samples" id="samples"></div>
       <form id="form">
         <div class="field">
-          <label for="text">Text with legal citations</label>
+          <label for="text">Text with legal or company-policy citations</label>
           <textarea id="text" name="text" spellcheck="false"></textarea>
         </div>
         <div class="field-row">
@@ -50,10 +50,34 @@
           </div>
           <div class="field">
             <label for="asof">Check law in force on</label>
-            <input type="date" id="asof" name="asof" value="2026-11-10">
+            <input type="date" id="asof" name="asof" value="2026-12-01">
           </div>
         </div>
-        <div class="adv-toggle">
+        <details class="policy-box" id="policy-drawer">
+          <summary><span>Confluence policy authority (<code>PROC-2026</code> &amp; <code>POL-OLD</code>)</span><span class="policy-pill" id="policy-state-pill">Active</span></summary>
+          <div class="policy-box__body">
+            <div class="field-row">
+              <div>
+                <label for="policy-status">PROC-2026 lifecycle</label>
+                <select id="policy-status">
+                  <option value="current">Active (current)</option>
+                  <option value="archived">Archived (triggers H5 block)</option>
+                </select>
+              </div>
+              <div>
+                <label for="policy-key">Registered key</label>
+                <select id="policy-key" disabled>
+                  <option value="PROC-2026">PROC-2026 (+ archived POL-OLD)</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="policy-text">Confluence page clauses (parsed live via Forge <code>orgsources</code>)</label>
+              <textarea id="policy-text" spellcheck="false"></textarea>
+            </div>
+          </div>
+        </details>
+        <div class="adv-toggle" style="margin:8px 0 10px">
           <input type="checkbox" id="adv" disabled>
           <label for="adv">LLM paraphrase re-check <span class="adv__tag">Advisory only</span></label>
           <p class="hint" id="adv-note">Off by default. Checking server…</p>
@@ -68,11 +92,17 @@
       <button class="btn btn--ghost btn--sm" type="button" id="copy" disabled><i data-icon="markdown-logo"></i>Copy Markdown</button>
     </div>
     <p class="status" id="status" role="status"></p>
+    <div class="pg__filters" role="group" aria-label="Filter verdicts" id="filters" hidden>
+      <button class="filter-btn" type="button" data-filter="all" aria-pressed="true">All</button>
+      <button class="filter-btn" type="button" data-filter="flagged" aria-pressed="false">Flagged</button>
+      <button class="filter-btn" type="button" data-filter="verified" aria-pressed="false">Verified</button>
+      <button class="filter-btn" type="button" data-filter="unverifiable" aria-pressed="false">Unverifiable</button>
+    </div>
     <div id="out" aria-live="polite"><p class="empty">Loading the statute corpus…</p></div>
   </section>
 </main>
 <footer class="wrap foot">
-  <span>CiteCheck · Codegeist 2026 entry · MIT licence</span>
+  <span>CiteCheck · Codegeist 2026 entry · Apache-2.0 licence</span>
   <span>Not legal advice.</span>
 </footer>
 </body>

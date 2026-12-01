@@ -7,10 +7,15 @@
 import { sanitiseKeyPart } from '../handlers/store.js';
 
 const DEFAULT_LIMIT = 100;
+const MAX_QUERY_LIMIT = 100;
 
 function num(v, fallback) {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function queryLimitOf(limit) {
+  return Math.min(Math.max(1, Math.floor(num(limit, DEFAULT_LIMIT))), MAX_QUERY_LIMIT);
 }
 
 /**
@@ -34,11 +39,24 @@ export function createAuditStore({ kvs, now } = {}) {
     return cachedEntity;
   };
 
+  /** Unwrap @forge/kvs `{ key, value }` entity items while preserving flat test rows. */
+  const unwrap = (item) => (item && typeof item === 'object' && 'value' in item && 'key' in item ? item.value : item);
+
   /** Newest first via the by-time index; returns { results, cursor } (cursor null on the last page). */
   async function list({ limit = DEFAULT_LIMIT, cursor = null } = {}) {
     const db = await entity();
-    const res = await db.query().index('by-time').sort('DESC').limit(num(limit, DEFAULT_LIMIT)).cursor(cursor).getMany();
-    return Array.isArray(res) ? { results: res, cursor: null } : res;
+    let q = db.query().index('by-time').sort('DESC').limit(queryLimitOf(limit));
+    if (cursor != null && cursor !== '' && typeof q.cursor === 'function') {
+      q = q.cursor(String(cursor));
+    } else if (typeof q.getMany !== 'function' && typeof q.cursor === 'function') {
+      // Backwards compatibility with minimal test fakes that require `.cursor(null)` before `.getMany()`.
+      q = q.cursor(null);
+    }
+    const res = await q.getMany();
+    if (Array.isArray(res)) return { results: res.map(unwrap), cursor: null };
+    const raw = Array.isArray(res?.results) ? res.results : [];
+    const next = res?.nextCursor ?? res?.cursor ?? null;
+    return { results: raw.map(unwrap), cursor: next || null };
   }
 
   /** Every record (newest first), following cursors, capped at max rows. */
@@ -69,16 +87,16 @@ export function createAuditStore({ kvs, now } = {}) {
       const summary = input.summary ?? {};
       const verifiedAt = String(input.verifiedAt ?? nowFn().toISOString());
       const value = {
-        product: input.product ?? null,
-        id: input.id ?? null,
-        accountId: input.accountId ?? null,
         verifiedAt,
-        total: num(summary.total, 0),
-        flagged: num(summary.flagged, 0),
-        verified: num(summary.verified, 0),
-        unverifiable: num(summary.unverifiable, 0),
-        trigger: input.trigger ?? 'manual',
+        total: Math.trunc(num(summary.total, 0)),
+        flagged: Math.trunc(num(summary.flagged, 0)),
+        verified: Math.trunc(num(summary.verified, 0)),
+        unverifiable: Math.trunc(num(summary.unverifiable, 0)),
+        trigger: (input.trigger != null && String(input.trigger).trim()) ? String(input.trigger) : 'manual',
       };
+      if (input.product != null && String(input.product).trim()) value.product = String(input.product);
+      if (input.id != null && String(input.id).trim()) value.id = String(input.id);
+      if (input.accountId != null && String(input.accountId).trim()) value.accountId = String(input.accountId);
       const key = `a:${sanitiseKeyPart(verifiedAt)}:${sanitiseKeyPart(value.product)}:${sanitiseKeyPart(value.id)}`;
       await db.set(key, value);
       return value;

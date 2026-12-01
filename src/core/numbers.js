@@ -67,9 +67,24 @@ export function compareNumbers(claim, articleText) {
   let matched = 0;
   for (const f of c) {
     const off = byUnit.get(f.unit);
-    if (!off) continue;
-    if (off.has(f.value)) matched++;
-    else mismatches.push({ unit: f.unit, claimed: f.value, official: [...off].slice(0, 5) });
+    if (off) {
+      if (off.has(f.value)) matched++;
+      else mismatches.push({ unit: f.unit, claimed: f.value, official: [...off].slice(0, 5) });
+      continue;
+    }
+    // Exact SI/legal equivalence between hours and days (1 day = 24 hours), e.g. GDPR Art. 33
+    // "72 hours" vs a hallucinated "7 days" (= 168 hours), while "3 days" matches "72 hours".
+    if (f.unit === 'day' && byUnit.has('hour')) {
+      const hoursOff = byUnit.get('hour');
+      const claimedHours = f.value * 24;
+      if (hoursOff.has(claimedHours)) matched++;
+      else mismatches.push({ unit: 'hour', claimed: claimedHours, official: [...hoursOff].slice(0, 5) });
+    } else if (f.unit === 'hour' && byUnit.has('day')) {
+      const daysOff = byUnit.get('day');
+      const claimedDays = f.value / 24;
+      if (daysOff.has(claimedDays)) matched++;
+      else mismatches.push({ unit: 'day', claimed: Number(claimedDays.toFixed(2)), official: [...daysOff].slice(0, 5) });
+    }
   }
   if (!matched && !mismatches.length) return null;
   return { mismatches, matched };

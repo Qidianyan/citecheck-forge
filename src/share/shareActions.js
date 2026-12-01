@@ -3,7 +3,7 @@
 // Forwarding uses Atlassian mentions (Atlassian sends the notification); CiteCheck never emails anyone.
 
 import { CONTENT_ID_RE, ISSUE_KEY_RE } from '../handlers/actions.js';
-import { toMarkdown, fitPayload } from '../handlers/report.js';
+import { toMarkdown, fitPayload, safeUrl } from '../handlers/report.js';
 import {
   ACCOUNT_ID_RE, MAX_NOTE, cleanNote, reportPageTitle, exportFilename,
   toReportPageStorage, toForwardStorage, toForwardAdf,
@@ -34,9 +34,31 @@ export function createShareActions({ client, store, now, audit } = {}) {
   const nowFn = now ?? (() => new Date());
   const today = () => nowFn().toISOString().slice(0, 10);
 
+  /**
+   * Enforce signed-in user read permissions via asUser() before serving a cached KVS report.
+   * Prevents IDOR exfiltration of restricted Confluence pages or Jira issues from shared app KVS.
+   */
+  async function assertReadAccess(t) {
+    if (!client) return null;
+    try {
+      if (t.product === 'confluence') {
+        if (typeof client.getConfluencePage === 'function') await client.getConfluencePage(t.id);
+        else if (typeof client.getConfluencePageMeta === 'function') await client.getConfluencePageMeta(t.id);
+      } else if (t.product === 'jira') {
+        if (typeof client.getJiraLabels === 'function') await client.getJiraLabels(t.id);
+        else if (typeof client.getJiraIssue === 'function') await client.getJiraIssue(t.id);
+      }
+      return null;
+    } catch (e) {
+      return apiError(e, t.product === 'confluence' ? 'read this page' : 'read this work item');
+    }
+  }
+
   async function load(input, context) {
     const t = targetOf(input, context);
     if (!t) return { err: noTarget() };
+    const denied = await assertReadAccess(t);
+    if (denied) return { err: denied };
     const report = await store.getResult(t.product, t.id);
     if (!report) return { err: { ...NO_REPORT } };
     return { t, report };
@@ -52,12 +74,14 @@ export function createShareActions({ client, store, now, audit } = {}) {
     });
   }
 
-  const itemUrl = (t, report) => report?.source?.url || (t.product === 'jira' ? `/browse/${t.id}` : `/wiki/pages/${t.id}`);
+  const itemUrl = (t, report) => safeUrl(report?.source?.url) || (t.product === 'jira' ? `/browse/${t.id}` : `/wiki/pages/${t.id}`);
 
   function link(t, report, context) {
     const rel = itemUrl(t, report);
-    if (/^https:\/\//.test(rel)) return { url: rel, absolute: true };
-    const site = typeof context?.siteUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(context.siteUrl) ? context.siteUrl.replace(/\/$/, '') : null;
+    const abs = safeUrl(rel, { allowRelative: false });
+    if (abs) return { url: abs, absolute: true };
+    const rawSite = safeUrl(context?.siteUrl, { allowRelative: false });
+    const site = rawSite && rawSite.startsWith('https://') ? rawSite.replace(/\/$/, '') : null;
     return site ? { url: `${site}${rel}`, absolute: true } : { url: rel, absolute: false };
   }
 
@@ -82,12 +106,12 @@ export function createShareActions({ client, store, now, audit } = {}) {
       const t = targetOf(input, context);
       if (!t) return noTarget();
       if (t.product !== 'confluence') return { error: 'CONFLUENCE_ONLY', message: 'Publishing a report page is available on Confluence pages.' };
-      const report = await store.getResult(t.product, t.id);
-      if (!report) return { ...NO_REPORT };
       let page;
       try {
         page = await client.getConfluencePage(t.id);
       } catch (e) { return apiError(e, 'read this page'); }
+      const report = await store.getResult(t.product, t.id);
+      if (!report) return { ...NO_REPORT };
       if (!page?.spaceId) return { error: 'API_ERROR', status: 0, message: "Couldn't find the space of this page." };
       const title = reportPageTitle({ ...report, source: { ...report.source, title: page.title || report.source?.title } }, today());
       let created;
@@ -110,6 +134,8 @@ export function createShareActions({ client, store, now, audit } = {}) {
       const t = targetOf(input, context);
       if (!t) return noTarget();
       if (input.assign === true && t.product !== 'jira') return { error: 'ASSIGN_JIRA_ONLY', message: 'Assigning is only available on Jira work items.' };
+      const denied = await assertReadAccess(t);
+      if (denied) return denied;
       const report = await store.getResult(t.product, t.id);
       if (!report) return { ...NO_REPORT };
       const note = cleanNote(rawNote);

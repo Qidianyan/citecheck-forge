@@ -9,33 +9,48 @@ import ForgeReconciler, {
 import { invoke, view } from '@forge/bridge';
 import { COPY } from './copy.js';
 import {
-  panelState, errorMessage, summaryLozenges, relativeTime, panelRows, toTable, shareOptions, canAssign, validateForward,
+  panelState, errorMessage, summaryLozenges, relativeTime, panelRows, toTable, shareOptions, canAssign, validateForward, safeUrl,
 } from './panelModel.js';
 
 const M = COPY.shareModal;
 
-/** Resolvers return { error } objects instead of throwing; treat both the same way. */
+/** Resolvers return { error } objects instead of throwing; treat both the same way.
+ * @param {string} name
+ * @param {any} [payload]
+ * @returns {Promise<any>}
+ */
 async function call(name, payload) {
+  /** @type {any} */
   const out = await invoke(name, payload);
   if (out && typeof out === 'object' && out.error) { const e = new Error(out.message || out.error); Object.assign(e, out); throw e; }
   return out;
 }
 
-function VerdictCell({ p }) {
+function shortExcerpt(raw, max = 180) {
+  if (!raw) return null;
+  const cps = Array.from(String(raw).replace(/\s+/gu, ' ').trim());
+  if (!cps.length) return null;
+  return cps.length <= max ? cps.join('') : `${cps.slice(0, max - 1).join('')}…`;
+}
+
+function VerdictCell({ p, hTypes }) {
   return (
     <Inline space="space.050" alignBlock="center">
       <Icon glyph={p.glyph} label={p.label} size="small" />
       <Lozenge appearance={p.appearance}>{p.label}</Lozenge>
+      {(hTypes ?? []).map((h) => <Lozenge key={h} appearance="default">{h}</Lozenge>)}
     </Inline>
   );
 }
 
 function WhyCell({ r }) {
+  const excerpt = r.flagged ? shortExcerpt(r.original_excerpt) : null;
   return (
     <Stack space="space.050">
       <Text>{r.reason_en || '—'}</Text>
       {(r.advisories ?? []).map((a, i) => <Text key={i} size="small">{COPY.note(a)}</Text>)}
       {r.suggested_article ? <Text weight="bold">{COPY.didYouMean(r.suggested_article)}</Text> : null}
+      {excerpt ? <Text size="small">{`Official text: "${excerpt}"`}</Text> : null}
     </Stack>
   );
 }
@@ -44,12 +59,15 @@ function ResultsTable({ report }) {
   const rows = panelRows(report);
   const table = toTable(
     [COPY.columns.citation, COPY.columns.verdict, COPY.columns.why, COPY.columns.source],
-    rows.map((r) => [
-      <Stack space="space.0"><Text weight="bold">{r.citation}</Text><Text size="small">{r.law_title || r.law || '—'}</Text></Stack>,
-      <VerdictCell p={r.presentation} />,
-      <WhyCell r={r} />,
-      r.evidence ? <Link href={r.evidence} openNewTab>{COPY.officialText}</Link> : <Text>—</Text>,
-    ]),
+    rows.map((r) => {
+      const evidenceHref = safeUrl(r.evidence);
+      return [
+        <Stack space="space.0"><Text weight="bold">{r.citation}</Text><Text size="small">{r.law_title || r.law || '—'}</Text></Stack>,
+        <VerdictCell p={r.presentation} hTypes={r.hallucination_types} />,
+        <WhyCell r={r} />,
+        evidenceHref ? <Link href={evidenceHref} openNewTab>{COPY.officialText}</Link> : <Text>—</Text>,
+      ];
+    }),
     (_, i) => `row-${rows[i]?.n ?? i}`,
   );
   return <DynamicTable head={table.head} rows={table.rows} rowsPerPage={10} />;
@@ -114,21 +132,25 @@ function ShareModal({ product, onClose }) {
           {step === 'confirm' && confirmText ? (
             <SectionMessage appearance="information" title={M.options[choice]}><Text>{confirmText}</Text></SectionMessage>
           ) : null}
-          {step === 'done' ? (
-            <Stack space="space.150">
-              <SectionMessage appearance="success" title={M.done[choice]}>
-                {result?.url && choice === 'page' ? <Link href={result.url} openNewTab>{M.openPage}</Link> : <Text>{choice === 'forward' && result?.assigned ? 'The work item is now assigned to them.' : ' '}</Text>}
-              </SectionMessage>
-              {choice === 'export' ? (
-                <Stack space="space.100">
-                  <Textfield label={M.linkLabel} name="share-link" value={result?.url ?? ''} isReadOnly />
-                  <HelperMessage>{M.linkHelp}</HelperMessage>
-                  <Label labelFor="md">{M.markdownLabel}</Label>
-                  <CodeBlock text={result?.markdown ?? ''} language="markdown" shouldWrapLongLines />
-                </Stack>
-              ) : null}
-            </Stack>
-          ) : null}
+          {step === 'done' ? (() => {
+            const pageHref = choice === 'page' ? safeUrl(result?.url) : null;
+            return (
+              <Stack space="space.150">
+                <SectionMessage appearance="success" title={M.done[choice]}>
+                  {pageHref ? <Link href={pageHref} openNewTab>{M.openPage}</Link> : <Text>{choice === 'forward' && result?.assigned ? 'The work item is now assigned to them.' : ' '}</Text>}
+                </SectionMessage>
+                {choice === 'export' ? (
+                  <Stack space="space.100">
+                    <Label labelFor="share-link">{M.linkLabel}</Label>
+                    <Textfield id="share-link" name="share-link" value={result?.url ?? ''} isReadOnly />
+                    <HelperMessage>{M.linkHelp}</HelperMessage>
+                    <Label labelFor="md">{M.markdownLabel}</Label>
+                    <CodeBlock text={result?.markdown ?? ''} language="markdown" shouldWrapLongLines />
+                  </Stack>
+                ) : null}
+              </Stack>
+            );
+          })() : null}
         </Stack>
       </ModalBody>
       <ModalFooter>
@@ -169,7 +191,7 @@ function App() {
     try { setReport((await call('verifyNow')) ?? null); } catch (e) { setError(errorMessage(e)); } finally { setVerifying(false); }
   }, []);
 
-  const { state, stale } = panelState({ loading, error, report });
+  const { state, stale } = panelState({ loading, error, report, currentVersion: report?.currentVersion ?? null });
   if (state === 'loading') return <Inline space="space.100" alignBlock="center"><Spinner label={COPY.loadingOpen} /><Text>{COPY.loadingOpen}</Text></Inline>;
 
   const s = report?.summary ?? {};

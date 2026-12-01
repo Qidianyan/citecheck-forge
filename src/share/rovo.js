@@ -10,7 +10,7 @@ function ctxTarget(payload = {}) {
 }
 
 function actorContext(payload = {}, context = {}) {
-  return { ...context, accountId: context?.accountId ?? payload?.context?.accountId ?? null, siteUrl: context?.siteUrl ?? payload?.context?.siteUrl };
+  return { ...context, accountId: context?.accountId ?? null, siteUrl: context?.siteUrl ?? payload?.context?.siteUrl };
 }
 
 export function createRovoShareActions(share) {
