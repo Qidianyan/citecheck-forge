@@ -71,11 +71,14 @@ export function createOrgSourceAdmin({ store, client, now, registeredBy = null }
     registerPage,
 
     /** Re-fetch the stored page and overwrite the source with its current clauses and lifecycle status. */
-    async refresh(sourceKey) {
+    async refresh(sourceKey, context = null) {
       const key = await canonicalKey(sourceKey);
       const existing = await store.get(key);
       if (!existing) throw new Error(`Org source not registered: ${sourceKey}`);
-      return registerPage({ pageId: existing.pageId, sourceKey: key });
+      const actorCtx = context?.accountId
+        ? context
+        : (existing.registeredBy ? { accountId: existing.registeredBy } : context);
+      return registerPage({ pageId: existing.pageId, sourceKey: key }, actorCtx);
     },
 
     async remove(sourceKey) {
@@ -87,9 +90,8 @@ export function createOrgSourceAdmin({ store, client, now, registeredBy = null }
       const heads = await store.list();
       const out = [];
       for (const s of heads) {
-        const clauses = s.chunks
-          ? (await store.get(s.sourceKey)).clauses
-          : (Array.isArray(s.clauses) ? s.clauses : []);
+        const full = s.chunks ? await store.get(s.sourceKey) : s;
+        const clauses = Array.isArray(full?.clauses) ? full.clauses : [];
         const entry = {
           sourceKey: s.sourceKey,
           title: s.title ?? null,

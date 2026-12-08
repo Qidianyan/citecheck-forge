@@ -18,7 +18,7 @@ export function createAdminDefinitions({ orgAdmin, auditResolvers }) {
   return {
     orgList: guard(() => orgAdmin.list()),
     orgRegister: guard((p, req) => orgAdmin.registerPage({ pageId: p.pageId, sourceKey: p.sourceKey }, req?.context)),
-    orgRefresh: guard((p) => orgAdmin.refresh(p.sourceKey)),
+    orgRefresh: guard((p, req) => orgAdmin.refresh(p.sourceKey, req?.context)),
     orgRemove: guard((p) => orgAdmin.remove(p.sourceKey)),
     auditList: guard((p, req) => auditResolvers.auditList(req)),
     auditCsv: guard((p, req) => auditResolvers.auditCsv(req)),

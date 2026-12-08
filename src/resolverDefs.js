@@ -52,13 +52,33 @@ export function createUiResolverHandlers({ client, store, actions, share }) {
     },
 
     /** Re-run verification for the item in context (manual trigger: recorded as 'manual' in the audit trail). */
-    verifyNow: (req) => actions.verifyContent(req?.payload ?? {}, { ...(req?.context ?? {}), trigger: 'manual' }),
+    async verifyNow(req) {
+      const ext = req?.context?.extension ?? {};
+      const what = ext?.issue?.key ? 'verify this work item' : 'verify this page';
+      try {
+        return await actions.verifyContent(req?.payload ?? {}, { ...(req?.context ?? {}), trigger: 'manual' });
+      } catch (e) {
+        return apiError(e, what);
+      }
+    },
 
     /** Post the report back to the item in context (Confluence comment or Jira comment + label). */
-    postReport: (req) => {
+    async postReport(req) {
       const ext = req?.context?.extension ?? {};
-      if (ext?.content?.id) return actions.postConfluenceReport(req?.payload ?? {}, req?.context ?? {});
-      if (ext?.issue?.key) return actions.postJiraReport(req?.payload ?? {}, req?.context ?? {});
+      if (ext?.content?.id) {
+        try {
+          return await actions.postConfluenceReport(req?.payload ?? {}, req?.context ?? {});
+        } catch (e) {
+          return apiError(e, 'post the report to this page');
+        }
+      }
+      if (ext?.issue?.key) {
+        try {
+          return await actions.postJiraReport(req?.payload ?? {}, req?.context ?? {});
+        } catch (e) {
+          return apiError(e, 'post the report to this work item');
+        }
+      }
       return { error: 'NO_TARGET', message: 'Open this panel on a Confluence page or Jira work item.' };
     },
 

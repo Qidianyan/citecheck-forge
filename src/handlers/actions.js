@@ -25,10 +25,11 @@ function str(v) {
 /**
  * Resolve the verification target.
  * Precedence: payload.text > payload.contentId > payload.issueKey > payload.context.confluence.contentId
- * > payload.context.jira.issueKey. Explicit ids are validated; invalid ones fall back to context.
+ * > payload.context.jira.issueKey > context.extension.content.id > context.confluence.contentId
+ * > context.extension.issue.key > context.jira.issueKey. Explicit ids are validated; invalid ones fall back.
  * Returns { kind, ... } or null.
  */
-export function resolveTarget(payload) {
+export function resolveTarget(payload, context = {}) {
   const p = payload || {};
   const text = typeof p.text === 'string' ? p.text.trim() : '';
   if (text) return { kind: 'text', text };
@@ -41,6 +42,11 @@ export function resolveTarget(payload) {
   if (ctxContentId && CONTENT_ID_RE.test(ctxContentId)) return { kind: 'confluence', contentId: ctxContentId };
   const ctxIssueKey = str(ctx.jira && ctx.jira.issueKey);
   if (ctxIssueKey && ISSUE_KEY_RE.test(ctxIssueKey)) return { kind: 'jira', issueKey: ctxIssueKey };
+  const ext = context?.extension || {};
+  const hostContentId = str(ext?.content?.id) ?? str(context?.confluence?.contentId);
+  if (hostContentId && CONTENT_ID_RE.test(hostContentId)) return { kind: 'confluence', contentId: hostContentId };
+  const hostIssueKey = str(ext?.issue?.key) ?? str(context?.jira?.issueKey);
+  if (hostIssueKey && ISSUE_KEY_RE.test(hostIssueKey)) return { kind: 'jira', issueKey: hostIssueKey };
   return null;
 }
 
@@ -124,7 +130,7 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
   return {
     /** Scan text/page/issue and return the citations found (no verification). */
     async extractCitations(payload, context = {}) {
-      const target = resolveTarget(payload);
+      const target = resolveTarget(payload, context);
       if (!target) return { ...NO_TARGET };
       const { text } = await readTarget(target);
       const all = extract(text).map((c) => ({
@@ -166,7 +172,7 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
 
     /** Verify every citation in the target; return the report JSON plus a Markdown rendering; persist when possible. */
     async verifyContent(payload, context = {}) {
-      const target = resolveTarget(payload);
+      const target = resolveTarget(payload, context);
       if (!target) return { ...NO_TARGET };
       const asOf = asOfOf(payload?.asOf);
       const { text, source, version } = await readTarget(target);
@@ -216,7 +222,7 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
 
     /** Verify a Confluence page, post the report as a footer comment, label it, and save it. */
     async postConfluenceReport(payload, context = {}) {
-      const target = resolveTarget(payload);
+      const target = resolveTarget(payload, context);
       const contentId = target?.kind === 'confluence'
         ? target.contentId
         : str(context?.extension?.content?.id) ?? str(context?.confluence?.contentId);
@@ -239,7 +245,7 @@ export function createActions({ client, store, now, audit, orgStore } = {}) {
 
     /** Verify a Jira work item, post the report as a comment, label it, and save it. */
     async postJiraReport(payload, context = {}) {
-      const target = resolveTarget(payload);
+      const target = resolveTarget(payload, context);
       const issueKey = target?.kind === 'jira'
         ? target.issueKey
         : str(context?.extension?.issue?.key) ?? str(context?.jira?.issueKey);

@@ -2,6 +2,7 @@
 // organisation sources + audit trail with CSV export.
 import React from 'react';
 import ForgeReconciler, { Heading, Stack, Tab, TabList, TabPanel, Tabs, Text } from '@forge/react';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import OrgSourcesPanel from './OrgSourcesPanel.jsx';
 import AuditPanel from './AuditPanel.jsx';
 
@@ -16,10 +17,14 @@ function Admin() {
           <Tab>Audit trail</Tab>
         </TabList>
         <TabPanel>
-          <OrgSourcesPanel />
+          <ErrorBoundary title="Organisation sources couldn't render">
+            <OrgSourcesPanel />
+          </ErrorBoundary>
         </TabPanel>
         <TabPanel>
-          <AuditPanel />
+          <ErrorBoundary title="Audit trail couldn't render">
+            <AuditPanel />
+          </ErrorBoundary>
         </TabPanel>
       </Tabs>
     </Stack>
@@ -28,6 +33,8 @@ function Admin() {
 
 ForgeReconciler.render(
   <React.StrictMode>
-    <Admin />
-  </React.StrictMode>
+    <ErrorBoundary title="CiteCheck admin couldn't render">
+      <Admin />
+    </ErrorBoundary>
+  </React.StrictMode>,
 );

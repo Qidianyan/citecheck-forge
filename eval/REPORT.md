@@ -1,6 +1,6 @@
 # CiteCheck eval report
 
-Generated: 2026-12-01T16:45:43.985Z
+Generated: 2026-12-08T07:59:00.987Z
 Dataset sha256: `1329fd83864cb66a2585fbfdc37886da796ef32f3babdd7cb8e5236f4037cee5`
 123 answers, 809 citations, 10 held-out test questions.
 

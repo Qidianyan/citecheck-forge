@@ -4,7 +4,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Text, DynamicTable, Button, CodeBlock, EmptyState, Stack, Inline, Heading, SectionMessage, Spinner,
+  Text, DynamicTable, ButtonGroup, CodeBlock, EmptyState, LoadingButton, Stack, Inline, Heading, SectionMessage, Spinner,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { toAuditModel } from './auditModel.js';
@@ -23,31 +23,56 @@ async function callAdmin(name, payload) {
 
 export default function AuditPanel() {
   const [rows, setRows] = useState(null);
+  const [cursor, setCursor] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [csv, setCsv] = useState(null);
   const [error, setError] = useState(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await callAdmin('auditList', { limit: LIST_LIMIT });
-        if (!cancelled) setRows(res?.results ?? []);
-      } catch (e) {
-        if (!cancelled) setError(e?.message ?? String(e));
-      } finally {
-        if (!cancelled) setRows((r) => (r === null ? [] : r));
-      }
-    })();
-    return () => { cancelled = true; };
+  const loadFirst = useCallback(async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const res = await callAdmin('auditList', { limit: LIST_LIMIT });
+      setRows(Array.isArray(res?.results) ? res.results : []);
+      setCursor(res?.cursor ?? null);
+    } catch (e) {
+      setError(e?.message ?? String(e));
+      setRows((r) => (r === null ? [] : r));
+    } finally {
+      setRefreshing(false);
+    }
   }, []);
 
+  useEffect(() => { void loadFirst(); }, [loadFirst]);
+
+  const onLoadMore = useCallback(async () => {
+    if (!cursor) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const res = await callAdmin('auditList', { limit: LIST_LIMIT, cursor });
+      const nextRows = Array.isArray(res?.results) ? res.results : [];
+      setRows((prev) => [...(prev ?? []), ...nextRows]);
+      setCursor(res?.cursor ?? null);
+    } catch (e) {
+      setError(e?.message ?? String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor]);
+
   const onExportCsv = useCallback(async () => {
+    setExporting(true);
     setError(null);
     try {
       const res = await callAdmin('auditCsv', { max: CSV_MAX });
       setCsv(res?.csv ?? '');
     } catch (e) {
       setError(e?.message ?? String(e));
+    } finally {
+      setExporting(false);
     }
   }, []);
 
@@ -64,7 +89,11 @@ export default function AuditPanel() {
       ) : null}
 
       <Inline>
-        <Button iconBefore="download" onClick={onExportCsv}>Export CSV</Button>
+        <ButtonGroup>
+          <LoadingButton isLoading={exporting} onClick={onExportCsv}>Export CSV</LoadingButton>
+          <LoadingButton isLoading={refreshing} onClick={loadFirst}>Refresh</LoadingButton>
+          {cursor ? <LoadingButton isLoading={loadingMore} onClick={onLoadMore}>Load more</LoadingButton> : null}
+        </ButtonGroup>
       </Inline>
 
       {rows !== null && vm.rows.length > 0 ? (

@@ -33,6 +33,7 @@ export default function OrgSourcesPanel() {
   const [pageId, setPageId] = useState('');
   const [sourceKey, setSourceKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const [busyKey, setBusyKey] = useState(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -50,7 +51,7 @@ export default function OrgSourcesPanel() {
   const register = useCallback(async () => {
     setError(null);
     setNotice(null);
-    const firstError = Object.values({ ...validateOrgForm({ pageId, sourceKey }), ...formErrors({ pageId, sourceKey }) })[0];
+    const firstError = Object.values({ ...validateOrgForm({ pageId, sourceKey }), ...formErrors({ pageId, sourceKey }) }).find(Boolean);
     if (firstError) { setError(firstError); return; }
     setBusy(true);
     try {
@@ -69,21 +70,23 @@ export default function OrgSourcesPanel() {
   const remove = useCallback(async (key) => {
     setError(null);
     setNotice(null);
+    setBusyKey(key);
     try {
       await callAdmin('orgRemove', { sourceKey: key });
       setNotice(`Removed ${key}.`);
       await load();
-    } catch (e) { setError(e?.message ?? String(e)); }
+    } catch (e) { setError(e?.message ?? String(e)); } finally { setBusyKey(null); }
   }, [load]);
 
   const refresh = useCallback(async (key) => {
     setError(null);
     setNotice(null);
+    setBusyKey(key);
     try {
       const res = await callAdmin('orgRefresh', { sourceKey: key });
       setNotice(`Refreshed ${key}: ${res?.clauses ?? 0} clauses parsed.`);
       await load();
-    } catch (e) { setError(e?.message ?? String(e)); }
+    } catch (e) { setError(e?.message ?? String(e)); } finally { setBusyKey(null); }
   }, [load]);
 
   if (sources === null) return <Spinner label="Loading organisation sources" />;
@@ -100,8 +103,8 @@ export default function OrgSourcesPanel() {
       r.registeredAt || '—',
       pageHref ? <Link href={pageHref} openNewTab>Open page</Link> : '—',
       <Inline space="space.050">
-        <Button onClick={() => refresh(r.sourceKey)}>Refresh</Button>
-        <Button appearance="danger" onClick={() => remove(r.sourceKey)}>Remove</Button>
+        <Button isDisabled={busy || busyKey === r.sourceKey} onClick={() => refresh(r.sourceKey)}>Refresh</Button>
+        <Button appearance="danger" isDisabled={busy || busyKey === r.sourceKey} onClick={() => remove(r.sourceKey)}>Remove</Button>
       </Inline>,
     ];
   }), (_, i) => vm.rows[i].sourceKey);

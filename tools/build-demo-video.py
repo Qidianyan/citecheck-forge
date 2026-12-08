@@ -140,11 +140,11 @@ SCENES = [
     },
     {
         "id": "10",
-        "chapter": "10 / 10 · ZERO-EGRESS ARCHITECTURE & 327/327 VERIFIED",
+        "chapter": "10 / 10 · ZERO-EGRESS ARCHITECTURE & 352/352 VERIFIED",
         "narration": (
             "Everything runs one hundred percent on Atlassian: zero external network calls, zero API keys, and zero token bills. "
             "Across our benchmark, CiteCheck achieves one hundred percent recall on fabricated articles, ninety-seven point six percent on repealed laws, "
-            "zero false positives on our three-hundred-item fresh set, three hundred and twenty-seven passing tests, and zero TypeScript UI Kit errors. "
+            "zero false positives on our three-hundred-item fresh set, three hundred and fifty-two passing tests, and zero TypeScript UI Kit errors. "
             "Build with context and ship with confidence—with CiteCheck."
         ),
     },
@@ -544,6 +544,8 @@ def render_video(
                 "30",
                 "-c:v",
                 "libx264",
+                "-threads",
+                "1",
                 "-preset",
                 "fast",
                 "-crf",
@@ -597,6 +599,8 @@ def render_video(
                 "30",
                 "-c:v",
                 "libx264",
+                "-threads",
+                "1",
                 "-preset",
                 "medium",
                 "-crf",

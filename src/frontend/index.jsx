@@ -2,12 +2,13 @@
 // copy in copy.js. Verdicts are shown with the UI Kit Icon + Lozenge (no emoji).
 import React, { useCallback, useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Box, Button, ButtonGroup, Checkbox, CodeBlock, DynamicTable, EmptyState, ErrorMessage, Heading, HelperMessage,
+  Button, ButtonGroup, Checkbox, CodeBlock, DynamicTable, EmptyState, ErrorMessage, Heading, HelperMessage,
   Icon, Inline, Label, Link, LoadingButton, Lozenge, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle,
   ModalTransition, RadioGroup, SectionMessage, Spinner, Stack, Text, TextArea, Textfield, UserPicker,
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
 import { COPY } from './copy.js';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import {
   panelState, errorMessage, summaryLozenges, relativeTime, panelRows, toTable, shareOptions, canAssign, validateForward, safeUrl,
 } from './panelModel.js';
@@ -137,7 +138,7 @@ function ShareModal({ product, onClose }) {
             return (
               <Stack space="space.150">
                 <SectionMessage appearance="success" title={M.done[choice]}>
-                  {pageHref ? <Link href={pageHref} openNewTab>{M.openPage}</Link> : <Text>{choice === 'forward' && result?.assigned ? 'The work item is now assigned to them.' : ' '}</Text>}
+                  {pageHref ? <Link href={pageHref} openNewTab>{M.openPage}</Link> : <Text>{choice === 'forward' && result?.assigned ? 'The work item is now assigned to them.' : 'Your citation report is ready.'}</Text>}
                 </SectionMessage>
                 {choice === 'export' ? (
                   <Stack space="space.100">
@@ -180,7 +181,7 @@ function App() {
     try {
       const ctx = await view.getContext();
       const t = String(ctx?.extension?.type ?? '');
-      setProduct(t.includes('jira') ? 'jira' : 'confluence');
+      setProduct(t.includes('jira') || Boolean(ctx?.extension?.issue?.key) ? 'jira' : 'confluence');
       setReport((await call('getStatus')) ?? null);
     } catch (e) { setError(errorMessage(e)); } finally { setLoading(false); }
   }, []);
@@ -237,4 +238,10 @@ function App() {
   );
 }
 
-ForgeReconciler.render(<React.StrictMode><App /></React.StrictMode>);
+ForgeReconciler.render(
+  <React.StrictMode>
+    <ErrorBoundary title={COPY.errorHeader}>
+      <App />
+    </ErrorBoundary>
+  </React.StrictMode>,
+);

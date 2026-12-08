@@ -390,10 +390,10 @@ Reason: Statement matches Clause 7 (审批限额与财务总监签批) via per-p
       <div class="meta-pill">Runs 100% on Atlassian · Apache-2.0 Licence</div>
     </div>
     <div class="stat-strip">
-      <div class="stat"><b>33 Statutes</b><span>EU GDPR · EU AI Act · US FRCP + VN/ID/TH (3.65 MB)</span></div>
+      <div class="stat"><b>33 Statutes</b><span>EU GDPR · EU AI Act · US FRCP + VN/ID/TH (4.47 MiB)</span></div>
       <div class="stat"><b style="color:var(--ok)">100% / 97.6%</b><span>H1 Fabricated &amp; H5 Repealed Recall</span></div>
       <div class="stat"><b style="color:var(--amber)">100.0% P</b><span>Fresh 301-Item Set (0 False Positives)</span></div>
-      <div class="stat"><b>327 / 327</b><span>Tests Pass · 1228/1228 Golden · 0 TS Errors</span></div>
+      <div class="stat"><b>352 / 352</b><span>Tests Pass · 1228/1228 Golden · 0 TS Errors</span></div>
     </div>
     <div class="grid-3">
       <div class="card card--strong">

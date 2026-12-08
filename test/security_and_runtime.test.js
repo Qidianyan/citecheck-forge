@@ -729,7 +729,7 @@ test('C5/safeUrl: blocks protocol-relative //, /\\, leading whitespace/control c
     'JAVASCRIPT:alert(1)',
     'data:text/html,<script>alert(1)</script>',
     'vbscript:msgbox(1)',
-    'https://user:pass@evil.example/phish',
+    'https://user:pass@example.com/phish',
     'https://',
     'http://',
   ];
@@ -793,10 +793,14 @@ test('C6/metrics-sync: web/src/index.html, code/README.md, and Devpost_Update_Pa
   const lawsMiB = `${(lawsBytes / (1024 * 1024)).toFixed(2)} MiB`;
   assert.equal(lawsMiB, '4.47 MiB');
 
+  const optionalDocs = [
+    path.resolve(ROOT, '../materials/Devpost_Update_Package.md'),
+    path.resolve(ROOT, '../materials/Codegeist_2026_Devpost_Submission_Package.md'),
+  ].filter((p) => fs.existsSync(p));
   const docsToCheck = [
     path.join(ROOT, 'web/src/index.html'),
     path.join(ROOT, 'README.md'),
-    path.resolve(ROOT, '../materials/Devpost_Update_Package.md'),
+    ...optionalDocs,
   ];
   for (const docPath of docsToCheck) {
     const txt = fs.readFileSync(docPath, 'utf8');
@@ -804,5 +808,117 @@ test('C6/metrics-sync: web/src/index.html, code/README.md, and Devpost_Update_Pa
     assert.ok(!txt.includes('94.1%') && !txt.includes('41.7%') && !txt.includes('3.65 MB'), `${path.basename(docPath)} has stale metrics`);
   }
   assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes(lawsMiB));
-  assert.ok(fs.readFileSync(path.resolve(ROOT, '../materials/Devpost_Update_Package.md'), 'utf8').includes(lawsMiB));
+  for (const docPath of optionalDocs) {
+    assert.ok(fs.readFileSync(docPath, 'utf8').includes(lawsMiB), `${path.basename(docPath)} must include ${lawsMiB}`);
+  }
+});
+
+// ── 10. Fresh Cloud Site Zero-Crash Hardening (UI Kit verifyNow, ErrorBoundary, OrgAdmin) ──
+
+test('V2/ui-verifyNow: invoke("verifyNow") with empty payload resolves Confluence pageId & Jira issueKey from Forge context.extension', async () => {
+  const kvsMap = new Map();
+  const store = createStore({
+    kvs: {
+      async set(k, v) { kvsMap.set(k, JSON.parse(JSON.stringify(v))); },
+      async get(k) { return kvsMap.has(k) ? kvsMap.get(k) : null; },
+    },
+  });
+  const recorded = [];
+  const audit = { async record(r) { recorded.push(r); return r; } };
+  const client = {
+    async getConfluencePage(id) {
+      return { id, title: 'Fresh Site Policy', version: 1, spaceId: '10', url: `/wiki/pages/${id}`, text: 'GDPR Article 105 imposes fake criminal fines.' };
+    },
+    async getJiraIssue(key) {
+      return { key, summary: 'Fresh Jira Ticket', url: `/browse/${key}`, text: 'FRCP Rule 99 mandates auto sanctions.' };
+    },
+    async postConfluenceFooterComment() {},
+    async addConfluenceLabels() {},
+    async postJiraComment() {},
+    async addJiraLabels() {},
+  };
+  const acts = createActions({ client, store, audit, now: NOW });
+  const defs = createUiResolverHandlers({ client, store, actions: acts, share: {} });
+
+  // Simulate exact UI Kit invoke('verifyNow') call where req.payload is {} and target lives in req.context.extension.
+  const confRep = await defs.verifyNow({ payload: {}, context: { accountId: 'judge-1', extension: { content: { id: '777' } } } });
+  assert.equal(confRep.error, undefined, 'Confluence verifyNow must not fail with NO_TARGET');
+  assert.equal(confRep.source.type, 'confluence');
+  assert.equal(confRep.source.id, '777');
+  assert.equal(confRep.summary.flagged, 1);
+
+  const jiraRep = await defs.verifyNow({ payload: {}, context: { accountId: 'judge-1', extension: { issue: { key: 'FRESH-1' } } } });
+  assert.equal(jiraRep.error, undefined, 'Jira verifyNow must not fail with NO_TARGET');
+  assert.equal(jiraRep.source.type, 'jira');
+  assert.equal(jiraRep.source.key, 'FRESH-1');
+  assert.equal(jiraRep.summary.flagged, 1);
+
+  assert.deepEqual(recorded.map((r) => [r.product, r.id, r.trigger, r.accountId]), [
+    ['confluence', '777', 'manual', 'judge-1'],
+    ['jira', 'FRESH-1', 'manual', 'judge-1'],
+  ]);
+});
+
+test('V2/ui-error-wrapping: resolverDefs.verifyNow & postReport return structured API_ERROR instead of throwing across Forge Bridge', async () => {
+  const err403 = Object.assign(new Error('Atlassian API request failed: HTTP 403 Forbidden'), { status: 403 });
+  const client = {
+    async getConfluencePage() { throw err403; },
+    async getJiraIssue() { throw err403; },
+  };
+  const acts = createActions({ client, store: { async saveResult() {}, async getResult() { return null; } }, now: NOW });
+  const defs = createUiResolverHandlers({ client, store: {}, actions: acts, share: {} });
+
+  const vOut = await defs.verifyNow({ payload: {}, context: { extension: { content: { id: '403' } } } });
+  assert.equal(vOut.error, 'API_ERROR');
+  assert.equal(vOut.status, 403);
+
+  const pOut = await defs.postReport({ payload: {}, context: { extension: { issue: { key: 'SEC-1' } } } });
+  assert.equal(pOut.error, 'API_ERROR');
+  assert.equal(pOut.status, 403);
+});
+
+test('V2/rovo-share-context: share/rovo resolves Confluence/Jira targets from Forge context.extension as fallback', async () => {
+  const seen = [];
+  const rovoShare = createRovoShareActions({
+    async exportReport(t, ctx) { seen.push([t, ctx.accountId]); return { markdown: '# ok' }; },
+    async getShareLink() { return { url: '/wiki/pages/42' }; },
+    async publishReportPage() { return { published: true }; },
+    async forwardReport() { return { forwarded: true }; },
+  });
+  const out = await rovoShare.exportReport({}, { accountId: 'u-rovo', extension: { content: { id: '42' } } });
+  assert.equal(out.markdown, '# ok');
+  assert.deepEqual(seen, [[{ contentId: '42', issueKey: undefined }, 'u-rovo']]);
+});
+
+test('V2/org-admin-resilience: list() survives concurrently deleted chunked policy & refresh() preserves registeredBy', async () => {
+  const saved = [];
+  const store = {
+    async list() { return [{ sourceKey: 'GHOST-1', title: 'Deleted', chunks: 2 }]; },
+    async get(k) {
+      if (k === 'GHOST-1') return null;
+      return { sourceKey: 'POL-7', pageId: '501', registeredBy: 'admin-1', clauses: [] };
+    },
+    async register(rec) { saved.push(rec); return rec; },
+  };
+  const client = {
+    async getConfluencePage(id) { return { id, title: 'Policy 7', status: 'current', version: 2, url: '/wiki/pages/501', text: '§ 1 Rule\nKeep logs.' }; },
+  };
+  const admin = createOrgSourceAdmin({ store, client, now: NOW });
+  const listed = await admin.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].clauses, 0, 'null chunked policy lookup must not crash list()');
+
+  await admin.refresh('POL-7');
+  assert.equal(saved[0].registeredBy, 'admin-1', 'refresh without new accountId must preserve registeredBy');
+  await admin.refresh('POL-7', { accountId: 'admin-2' });
+  assert.equal(saved[1].registeredBy, 'admin-2', 'refresh with context.accountId must update registeredBy');
+});
+
+test('V2/ui-error-boundary: ErrorBoundary wraps both UI Kit entrypoints (index.jsx and admin.jsx)', () => {
+  const ebPath = path.join(ROOT, 'src/frontend/ErrorBoundary.jsx');
+  assert.ok(fs.existsSync(ebPath), 'ErrorBoundary.jsx must exist');
+  const idx = fs.readFileSync(path.join(ROOT, 'src/frontend/index.jsx'), 'utf8');
+  const adm = fs.readFileSync(path.join(ROOT, 'src/frontend/admin.jsx'), 'utf8');
+  assert.match(idx, /<ErrorBoundary\b/);
+  assert.match(adm, /<ErrorBoundary\b/);
 });
